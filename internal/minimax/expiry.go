@@ -16,13 +16,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"wild-view/internal/auth"
+	"wild-view/internal/provider"
 )
 
 const (
@@ -35,12 +38,26 @@ const (
 	creditExpiryTTL = 5 * time.Minute
 )
 
-// creditExpiryEntry 一条到期缓存。ok 区分「读到但无有效批次」与「没读到」：
+// creditExpiryEntry 一条账本缓存。ok 区分「读到但无有效批次」与「没读到」：
 // 前者也缓存，避免零积分账号每次刷新都重翻账本。
+//
+// 缓存的是**整份有效批次列表**（不只是最早时刻）：面板要把每个积分包单独列出来，
+// 只缓存最早值就得多读一遍账本。列表同时供到期计算与拆包展示，口径同源。
 type creditExpiryEntry struct {
-	expires time.Time
+	packs   []creditPack
 	fetched time.Time
 	ok      bool
+}
+
+// creditPack 账本里的一条积分批次（购买 / 签到）。
+//   - total  发放额（granted_amount），用于面板「已用」= total - remain
+//   - remain 剩余额（remaining_amount）
+//   - expire 到期时刻（毫秒）；0 = 不过期或未知
+type creditPack struct {
+	kind   int
+	total  int64
+	remain int64
+	expire int64
 }
 
 func expiryCacheKey(tok string) string {
@@ -48,11 +65,12 @@ func expiryCacheKey(tok string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// creditExpiry 返回最早一笔仍然有效且有剩余的积分批次到期时刻；读不到返回零值。
-func (c *Client) creditExpiry(a *auth.Auth) time.Time {
+// creditPacks 返回账本里仍然有效（有剩余、未过期）的批次列表；读不到返回 (nil,false)。
+// 第二个返回值为 false 时调用方应降级（余额照常，只是不拆包、不填到期）。
+func (c *Client) creditPacks(a *auth.Auth) ([]creditPack, bool) {
 	tok := tokenOf(a)
 	if tok == "" {
-		return time.Time{}
+		return nil, false
 	}
 	key := expiryCacheKey(tok)
 	c.expMu.Lock()
@@ -61,44 +79,64 @@ func (c *Client) creditExpiry(a *auth.Auth) time.Time {
 	}
 	if e, ok := c.expiries[key]; ok && e.ok && time.Since(e.fetched) < creditExpiryTTL {
 		c.expMu.Unlock()
-		return e.expires
+		return e.packs, true
 	}
 	c.expMu.Unlock()
 
-	expires, read := c.fetchCreditExpiry(tok)
+	packs, read := c.fetchCreditPacks(tok)
 	c.expMu.Lock()
 	if c.expiries == nil {
 		c.expiries = map[string]creditExpiryEntry{}
 	}
 	if read {
-		// 读全了才缓存（到期可为零值：账号还没有有效批次）。读失败不缓存，
+		// 读全了才缓存（列表可为空：账号还没有有效批次）。读失败不缓存，
 		// 下一轮刷新立刻重试，而不是把空值钉住 5 分钟。
-		c.expiries[key] = creditExpiryEntry{expires: expires, fetched: time.Now(), ok: true}
+		c.expiries[key] = creditExpiryEntry{packs: packs, fetched: time.Now(), ok: true}
 	} else {
 		delete(c.expiries, key)
 	}
 	c.expMu.Unlock()
-	return expires
+	return packs, read
 }
 
-// fetchCreditExpiry 翻页读完整账本并取最早到期；第二个返回值表示账本是否读全。
-func (c *Client) fetchCreditExpiry(tok string) (time.Time, bool) {
+// creditExpiry 返回最早一笔仍然有效且有剩余的积分批次到期时刻；读不到返回零值。
+func (c *Client) creditExpiry(a *auth.Auth) time.Time {
+	packs, ok := c.creditPacks(a)
+	if !ok {
+		return time.Time{}
+	}
+	var earliest time.Time
+	for _, p := range packs {
+		if p.expire <= 0 {
+			continue
+		}
+		t := time.UnixMilli(p.expire)
+		if earliest.IsZero() || t.Before(earliest) {
+			earliest = t
+		}
+	}
+	return earliest
+}
+
+// fetchCreditPacks 翻页读完整账本，返回有效批次；第二个返回值表示账本是否读全。
+func (c *Client) fetchCreditPacks(tok string) ([]creditPack, bool) {
 	now := time.Now()
+	nowMS := now.UnixMilli()
 	total := -1
 	seen := 0
-	var earliest time.Time
+	var packs []creditPack
 	for page := 1; page <= creditLedgerPages; page++ {
 		status, raw, err := c.getJSON(c.apiHost()+EpCreditDetails+"?"+creditLedgerQuery(page), tok)
 		if err != nil || status >= 400 {
-			return time.Time{}, false
+			return nil, false
 		}
 		top, perr := decodeObject(raw)
 		if perr != nil {
-			return time.Time{}, false
+			return nil, false
 		}
 		body := businessObject(top)
 		if code, _, ok := baseResp(body, top); ok && code != 0 {
-			return time.Time{}, false
+			return nil, false
 		}
 		if total < 0 {
 			rawTotal, has := body["total_count"]
@@ -106,11 +144,11 @@ func (c *Client) fetchCreditExpiry(tok string) (time.Time, bool) {
 				rawTotal, has = top["total_count"]
 			}
 			if !has {
-				return time.Time{}, false // 没有总数就无法判断账本是否读完
+				return nil, false // 没有总数就无法判断账本是否读完
 			}
 			total = int(intOfRaw(rawTotal))
 			if total <= 0 {
-				return time.Time{}, true // 空账本：合法结果，只是没有到期
+				return nil, true // 空账本：合法结果，只是没有到期
 			}
 		}
 		details := detailsArray(body)
@@ -118,17 +156,40 @@ func (c *Client) fetchCreditExpiry(tok string) (time.Time, bool) {
 			break
 		}
 		seen += len(details)
-		if t, ok := earliestLiveExpiry(details, now); ok && (earliest.IsZero() || t.Before(earliest)) {
-			earliest = t
+		for _, d := range details {
+			if p, ok := packOfDetail(d, nowMS); ok {
+				packs = append(packs, p)
+			}
 		}
 		if seen >= total {
 			break
 		}
 	}
 	if seen < total {
-		return time.Time{}, false // 账本没读全：半份账本会算错份额
+		return nil, false // 账本没读全：半份账本会算错份额与到期
 	}
-	return earliest, true
+	return packs, true
+}
+
+// packOfDetail 单条账本记录 → 有效批次：只认 credit_type 1/2、剩余 > 0 且未过期。
+func packOfDetail(d map[string]json.RawMessage, nowMS int64) (creditPack, bool) {
+	kind := int(intOfRaw(d["credit_type"]))
+	if kind != 1 && kind != 2 {
+		return creditPack{}, false // 其它类型语义未知，不参与
+	}
+	remain, ok := ledgerAmount(d["remaining_amount"])
+	if !ok || remain <= 0 {
+		return creditPack{}, false
+	}
+	end := intOfRaw(d["expire_at_ms"])
+	if end <= 0 || end <= nowMS {
+		return creditPack{}, false // 0/缺失 = 不过期或未知；已过期的批次不计
+	}
+	granted, hasGranted := ledgerAmount(d["granted_amount"])
+	if !hasGranted || granted < remain {
+		granted = remain
+	}
+	return creditPack{kind: kind, total: int64(math.Round(granted)), remain: int64(math.Round(remain)), expire: end}, true
 }
 
 // creditLedgerQuery 积分明细的查询参数（与官方客户端的明细页同形）。
@@ -207,4 +268,73 @@ func expireAtString(t time.Time) string {
 		return ""
 	}
 	return t.In(time.FixedZone("CST", 8*3600)).Format(time.RFC3339)
+}
+
+// expandCreditPacks 把「积分余额」聚合条目展开为逐包条目 + 残差。
+//
+// 只在有效批次剩余合计 ≤ 聚合余额时展开：账本比聚合大说明首页的 details 只是
+// 一部分（或两边口径不同），这时拆包会显示不存在的份额，保留聚合更诚实。
+// 残差（聚合余额 − 批次合计）单列一条，保证逐条相加仍等于面板总额。
+func expandCreditPacks(items []provider.ResourceItem, packs []creditPack) []provider.ResourceItem {
+	var packRemain int64
+	for _, p := range packs {
+		packRemain += p.remain
+	}
+	for i := range items {
+		if items[i].Key != "credits" {
+			continue
+		}
+		if packRemain > items[i].Remain {
+			return items
+		}
+		out := make([]provider.ResourceItem, 0, len(packs)+1)
+		out = append(out, creditPackItems(packs)...)
+		if rest := items[i].Remain - packRemain; rest > 0 {
+			res := items[i]
+			res.Name = "积分余额（其他）"
+			res.Total = rest
+			res.Used = 0
+			res.Remain = rest
+			out = append(out, res)
+		}
+		return out
+	}
+	return items
+}
+
+// creditPackItems 逐包条目：购买 / 签到分别编号，带上到期时刻。
+//
+// ⚠️ Key 一律沿用「credits」而不是每包一个唯一键：ledger 差分按 Key 聚合余额再比对
+// 快照（internal/ledger/credit.go），换键会让旧「credits」快照整体消失、每个新键
+// 记一笔假入账。同键聚合后余额仍是全部批次剩余之和，与拆包前口径完全一致。
+// 顺序按到期升序：ledger 的 expire 取「首个非空」，升序后恰好是最早到期。
+func creditPackItems(packs []creditPack) []provider.ResourceItem {
+	ordered := append([]creditPack{}, packs...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].expire < ordered[j].expire })
+	out := make([]provider.ResourceItem, 0, len(ordered))
+	buyN, signN := 0, 0
+	for _, p := range ordered {
+		used := p.total - p.remain
+		if used < 0 {
+			used = 0
+		}
+		var name string
+		if p.kind == 2 {
+			signN++
+			name = fmt.Sprintf("签到积分 %d", signN)
+		} else {
+			buyN++
+			name = fmt.Sprintf("购买积分 %d", buyN)
+		}
+		out = append(out, provider.ResourceItem{
+			Name:     name,
+			Total:    p.total,
+			Used:     used,
+			Remain:   p.remain,
+			ExpireAt: expireAtString(time.UnixMilli(p.expire)),
+			Key:      "credits",
+			Usable:   true,
+		})
+	}
+	return out
 }

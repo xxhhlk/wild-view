@@ -243,10 +243,16 @@ func (c *Client) creditDetail(a *auth.Auth) (int64, []provider.ResourceItem, err
 	items := []provider.ResourceItem{{
 		Name: "积分余额", Total: sum, Remain: sum, Usable: true, Key: "credits",
 	}}
-	// 最早到期时刻：credit/details 的每批都带 expire_at_ms，取还有剩余且未过期
-	// 的最早一笔。账本读不全 / 接口失败时返回空串，余额照常返回。
-	if expireAt := expireAtString(c.creditExpiry(a)); expireAt != "" {
-		items[0].ExpireAt = expireAt
+	// 拆包：账本每批单独成条（带到期时间），聚合条目保留差额。
+	// 账本读不全 / 接口失败 / 批次合计大于聚合时保持聚合口径，不臆造份额。
+	if packs, ok := c.creditPacks(a); ok && len(packs) > 0 {
+		items = expandCreditPacks(items, packs)
+	}
+	// 未拆包（或拆完只剩残差）时，聚合条目仍要带最早到期，选号才能按临期排序。
+	if len(items) == 1 && items[0].Key == "credits" {
+		if expireAt := expireAtString(c.creditExpiry(a)); expireAt != "" {
+			items[0].ExpireAt = expireAt
+		}
 	}
 	return sum, items, nil
 }

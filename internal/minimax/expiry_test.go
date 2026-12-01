@@ -193,16 +193,90 @@ func TestUserResourceDetailSetsExpireAt(t *testing.T) {
 	if remain != 1000 {
 		t.Fatalf("余额 = %d，期望 1000", remain)
 	}
-	if len(items) != 1 || items[0].ExpireAt == "" {
-		t.Fatalf("应填到期时间：%+v", items)
+	// 拆包后：两条有效批次各自成条（剩余为 0 的第三条被过滤），逐条都带到期时间。
+	if len(items) != 2 {
+		t.Fatalf("应拆成 2 条批次，实际 %d：%+v", len(items), items)
+	}
+	for _, it := range items {
+		if it.ExpireAt == "" {
+			t.Fatalf("拆包条目应带到期时间：%+v", it)
+		}
+		if !strings.HasSuffix(it.ExpireAt, "+08:00") {
+			t.Fatalf("ExpireAt 应为 UTC+8 的 RFC3339：%q", it.ExpireAt)
+		}
+	}
+	if items[0].Remain != 120 || items[1].Remain != 880 {
+		t.Fatalf("逐包金额不符：%+v", items)
 	}
 	// ExpireAt 写 RFC3339（秒级），毫秒会被截断，比较到秒。
 	earliest, ok := provider.EarliestExpire(items, now)
 	if !ok || earliest.Unix() != time.UnixMilli(soon).Unix() {
 		t.Fatalf("EarliestExpire = (%v,%v)，期望 unix=%d", earliest, ok, time.UnixMilli(soon).Unix())
 	}
-	if !strings.HasSuffix(items[0].ExpireAt, "+08:00") {
-		t.Fatalf("ExpireAt 应为 UTC+8 的 RFC3339：%q", items[0].ExpireAt)
+}
+
+// TestCreditPacksResidual 账本批次合计小于聚合余额时，差额单列「（其他）」，
+// 保证逐条相加仍等于面板总额。
+func TestCreditPacksResidual(t *testing.T) {
+	now := time.Now()
+	exp := now.Add(10 * 24 * time.Hour).UnixMilli()
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"base_resp":{"status_code":0},"total_count":2,"details":[
+			{"credit_type":1,"remaining_amount":"100.00","expire_at_ms":%d},
+			{"credit_type":9,"remaining_amount":"50.00","expire_at_ms":%d}]}`, exp, exp)
+	})
+	remain, items, err := c.UserResourceDetail(testAuth())
+	if err != nil {
+		t.Fatalf("UserResourceDetail: %v", err)
+	}
+	if remain != 150 {
+		t.Fatalf("余额 = %d，期望 150（含未知类型条目）", remain)
+	}
+	if len(items) != 2 {
+		t.Fatalf("应为 1 条批次 + 1 条残差，实际 %d：%+v", len(items), items)
+	}
+	if items[0].Name != "购买积分 1" || !strings.HasPrefix(items[1].Name, "积分余额") {
+		t.Fatalf("残差条目应排在末尾：%+v", items)
+	}
+	// Key 全部沿用 credits：ledger 按 Key 聚合，换键会误记假流水。
+	for _, it := range items {
+		if it.Key != "credits" {
+			t.Fatalf("拆包条目 Key 必须沿用 credits，实际 %q", it.Key)
+		}
+	}
+	if items[1].Remain != 50 {
+		t.Fatalf("残差 = %d，期望 50", items[1].Remain)
+	}
+	var sum int64
+	for _, it := range items {
+		sum += it.Remain
+	}
+	if sum != remain {
+		t.Fatalf("逐条剩余合计 %d ≠ 总额 %d", sum, remain)
+	}
+}
+
+// TestCreditPacksLargerThanAggregateKeepsAggregate 账本比聚合大（首页只回了一部分）
+// 时不拆包，避免显示不存在的份额。
+func TestCreditPacksLargerThanAggregateKeepsAggregate(t *testing.T) {
+	now := time.Now()
+	exp := now.Add(10 * 24 * time.Hour).UnixMilli()
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		// 第 1 页（首页口径）只回 1 条 100；第 2 页回 1 条 900 ⇒ 账本合计 1000 > 聚合 100。
+		if r.URL.Query().Get("page_number") == "1" {
+			fmt.Fprintf(w, `{"base_resp":{"status_code":0},"total_count":2,"details":[
+				{"credit_type":1,"remaining_amount":"100.00","expire_at_ms":%d}]}`, exp)
+			return
+		}
+		fmt.Fprintf(w, `{"base_resp":{"status_code":0},"total_count":2,"details":[
+			{"credit_type":1,"remaining_amount":"900.00","expire_at_ms":%d}]}`, exp)
+	})
+	_, items, err := c.UserResourceDetail(testAuth())
+	if err != nil {
+		t.Fatalf("UserResourceDetail: %v", err)
+	}
+	if len(items) != 1 || items[0].Key != "credits" {
+		t.Fatalf("账本大于聚合时应保留聚合条目：%+v", items)
 	}
 }
 
