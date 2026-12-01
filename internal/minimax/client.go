@@ -244,11 +244,21 @@ func (c *Client) creditDetail(a *auth.Auth) (int64, []provider.ResourceItem, err
 		Name: "积分余额", Total: sum, Remain: sum, Usable: true, Key: "credits",
 	}}
 	// 拆包：账本每批单独成条（带到期时间），聚合条目保留差额。
-	// 账本读不全 / 接口失败 / 批次合计大于聚合时保持聚合口径，不臆造份额。
+	//
+	// 余额口径：首页固定只回一页，可能漏批次；账本只含购买/签到两类，可能漏其它类型。
+	// 取两者较大值，差额由 expandCreditPacks 的同名残差吸收，逐条相加仍等于总额。
 	if packs, ok := c.creditPacks(a); ok && len(packs) > 0 {
+		var packRemain int64
+		for _, p := range packs {
+			packRemain += p.remain
+		}
+		if packRemain > sum {
+			sum = packRemain
+		}
+		items[0].Total, items[0].Remain = sum, sum
 		items = expandCreditPacks(items, packs)
 	}
-	// 未拆包（或拆完只剩残差）时，聚合条目仍要带最早到期，选号才能按临期排序。
+	// 未拆包时，聚合条目仍要带最早到期，选号才能按临期排序。
 	if len(items) == 1 && items[0].Key == "credits" {
 		if expireAt := expireAtString(c.creditExpiry(a)); expireAt != "" {
 			items[0].ExpireAt = expireAt

@@ -256,14 +256,20 @@ func TestCreditPacksResidual(t *testing.T) {
 	}
 }
 
-// TestCreditPacksLargerThanAggregateKeepsAggregate 账本比聚合大（首页只回了一部分）
-// 时不拆包，避免显示不存在的份额。
-func TestCreditPacksLargerThanAggregateKeepsAggregate(t *testing.T) {
+// TestCreditPacksFullerThanFirstPage 首页固定只回一页（可能少于 total_count），
+// 账本读全时余额与条目都以账本为准，不能把漏掉的批次丢掉。
+func TestCreditPacksFullerThanFirstPage(t *testing.T) {
 	now := time.Now()
 	exp := now.Add(10 * 24 * time.Hour).UnixMilli()
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		// 第 1 页（首页口径）只回 1 条 100；第 2 页回 1 条 900 ⇒ 账本合计 1000 > 聚合 100。
-		if r.URL.Query().Get("page_number") == "1" {
+		page := r.URL.Query().Get("page_number")
+		if page == "" {
+			// 首页：与 creditDetail 同（无分页参数），只回 1 条。
+			fmt.Fprintf(w, `{"base_resp":{"status_code":0},"total_count":2,"details":[
+				{"credit_type":1,"remaining_amount":"100.00","expire_at_ms":%d}]}`, exp)
+			return
+		}
+		if page == "1" {
 			fmt.Fprintf(w, `{"base_resp":{"status_code":0},"total_count":2,"details":[
 				{"credit_type":1,"remaining_amount":"100.00","expire_at_ms":%d}]}`, exp)
 			return
@@ -271,12 +277,15 @@ func TestCreditPacksLargerThanAggregateKeepsAggregate(t *testing.T) {
 		fmt.Fprintf(w, `{"base_resp":{"status_code":0},"total_count":2,"details":[
 			{"credit_type":1,"remaining_amount":"900.00","expire_at_ms":%d}]}`, exp)
 	})
-	_, items, err := c.UserResourceDetail(testAuth())
+	remain, items, err := c.UserResourceDetail(testAuth())
 	if err != nil {
 		t.Fatalf("UserResourceDetail: %v", err)
 	}
-	if len(items) != 1 || items[0].Key != "credits" {
-		t.Fatalf("账本大于聚合时应保留聚合条目：%+v", items)
+	if remain != 1000 {
+		t.Fatalf("余额应取账本合计 1000，实际 %d", remain)
+	}
+	if len(items) != 2 {
+		t.Fatalf("账本更全时应拆成 2 条，实际 %d：%+v", len(items), items)
 	}
 }
 
