@@ -236,7 +236,7 @@ func (c *Client) doJSONEnvelope(ctx context.Context, method, path, token string,
 }
 
 // classifyEnvelope 把信封错误映射成 provider.Error。
-// 判据顺序很关键（对齐 wild-work 既有教训）：
+// 判据顺序很关键（对齐 wild-view 既有教训）：
 //   - 40102 unauthorized user → 登录态失效，可 refresh 自愈
 //   - 429 → 软限流
 //   - 其余 4xx → 请求级问题，不罚账号
@@ -264,7 +264,7 @@ func classifyEnvelope(status int, env *envelope) error {
 // RefreshToken 用 refresh_token 换 access_token 并**落盘轮换后的新 refresh_token**。
 //
 // 关键：清言刷新会同时轮换 refresh_token。不落盘 = 下次启动用旧 refresh token，
-// 而旧的那个已被上游作废 → 账号永久失效（wild-work 不变量 19/20 的同款陷阱）。
+// 而旧的那个已被上游作废 → 账号永久失效（wild-view 不变量 19/20 的同款陷阱）。
 func (c *Client) RefreshToken(a *auth.Auth) error {
 	res, err := c.refresh(context.Background(), a.RefreshTokenValue())
 	if err != nil {
@@ -662,7 +662,7 @@ func (c *Client) Classify(status int, body string) provider.ErrKind {
 
 // Classify 错误分类（独立函数便于测试）。
 //
-// 判据顺序（对齐 wild-work 不变量 15：429 必须优先于余额类判据）：
+// 判据顺序（对齐 wild-view 不变量 15：429 必须优先于余额类判据）：
 //   - 40102 / 401 → ErrSessionDead（可 refresh 自愈，调度器会重试）
 //   - 40012 → ErrSoftRate（阿里云 WAF 瞬时拒绝；IDE 链路实测不出现，出现即软冷却换号）
 //   - 429 → ErrSoftRate

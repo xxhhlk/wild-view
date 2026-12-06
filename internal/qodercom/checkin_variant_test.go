@@ -9,7 +9,7 @@
 //	 "campaigns":[{"campaignId":"01a130ef-…","actionType":"CLAIM_BENEFIT","claimStatus":"CLAIMABLE", …},
 //	              {"campaignId":"01a05bce-…","actionType":"VIEW_DETAILS","claimStatus":"CLAIMED"}]}
 //
-// 同一账号在 07:29/07:59 的自查余额恒为 100。wild-work 的 app.log 在该账号上
+// 同一账号在 07:29/07:59 的自查余额恒为 100。wild-view 的 app.log 在该账号上
 // 3537 次签到全部落到 no_campaign，从未出现 claimed —— 说明解析层把「可领取」
 // 判成了「无活动」。本文件用上述真实 payload 形状驱动 httptest 假上游，锁定该契约。
 package qodercom

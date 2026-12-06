@@ -27,7 +27,7 @@ var oaFrontendTerminalStates = []string{"done", "failed", "expired", "canceled",
 
 func readAppJS(t *testing.T) string {
 	t.Helper()
-	raw, err := os.ReadFile("../wild-work/web/app.js")
+	raw, err := os.ReadFile("../wild-view/web/app.js")
 	if err == nil {
 		return string(raw)
 	}

@@ -10,7 +10,7 @@
 //
 // 运行方式（仓库根目录）：
 //
-//	WILDWORK_AUTHDIR=~/Library/Application\ Support/WildWork/auths \
+//	WILDVIEW_AUTHDIR=~/Library/Application\ Support/WildView/auths \
 //	  go test -tags live ./internal/raccoon/ -run TestLiveCheckin -v -timeout 300s
 //
 // 验证三件事：

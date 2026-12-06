@@ -281,7 +281,7 @@ func normalizeEntry(raw json.RawMessage) (entry, bool) {
 //
 // 远端把 level:'max' 映射到 openclawLevel:'xhigh'；实测**直接发 reasoning_effort:'max'
 // 与不带参数无差异**，发 'xhigh' 才触发最高档。因此对外声明的档位表必须是 **wire 值**：
-// wild-work 的 ReasoningEfforts 会被原样注入 reasoning_effort（R63「出站注入」），
+// wild-view 的 ReasoningEfforts 会被原样注入 reasoning_effort（R63「出站注入」），
 // 声明一个上游不认识的值等于给用户一档静默失效的选项。
 var (
 	productLevels = map[string]bool{

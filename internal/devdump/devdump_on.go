@@ -28,7 +28,10 @@ import (
 
 // envVar 运行期开关的环境变量名。设置该变量为目录路径即开启落盘；
 // 清空后重新启动（或调 Disable）即关闭。
-const envVar = "WILDWORK_DUMP_DIR"
+const envVar = "WILDVIEW_DUMP_DIR"
+
+// legacyEnvVar 改名前的变量名，仍接受（旧脚本/旧 .bat 不至于静默失效）。
+const legacyEnvVar = "WILDWORK_DUMP_DIR"
 
 // state 运行期开关："" = 关闭；非空 = 落盘根目录。
 // 用 atomic.Pointer[string] 而非 atomic.Value：后者装载需类型断言、零值不可用；
@@ -43,9 +46,13 @@ func init() { Refresh() }
 // 理由：本包只存在于 `-tags devdump` 构建里，而那种构建的唯一目的就是抓包；
 // 再要求使用者去设环境变量（Windows 上要么开命令行、要么写 .bat，而 .bat 又会被代码页
 // 折腾得中文报错）只会把简单事做复杂。发布版不含本包，故不存在「忘了关开关」的风险。
-// 需要换目录时仍可用 WILDWORK_DUMP_DIR 覆盖。
+// 需要换目录时仍可用 WILDVIEW_DUMP_DIR（旧名 WILDWORK_DUMP_DIR）覆盖。
 func Refresh() {
 	if d := strings.TrimSpace(os.Getenv(envVar)); d != "" {
+		set(d)
+		return
+	}
+	if d := strings.TrimSpace(os.Getenv(legacyEnvVar)); d != "" {
 		set(d)
 		return
 	}
@@ -155,7 +162,7 @@ func (t *dumpTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 	// ⚠️ 这里**不得** io.ReadAll(resp.Body)：那会把整个响应缓冲到底才交给调用方，
 	// 对 SSE 响应等于「上游流完之后客户端才一次性收到全部内容」——实测表现为
-	// 「对话时正文突然整段出现」（本机常开 WILDWORK_DUMP_DIR 时必现）。
+	// 「对话时正文突然整段出现」（本机常开 WILDVIEW_DUMP_DIR 时必现）。
 	// 故改为 tee 边转发边落盘：响应体原样交给调用方逐帧读取并即时 flush，
 	// 落盘走带缓冲的独立写入（见 respRecorder），既不攒批也不逐字节写盘。
 	rec := newRespRecorder(channel, req, reqBody, start)

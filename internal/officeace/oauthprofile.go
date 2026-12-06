@@ -85,7 +85,7 @@ func enrichWithProfile(acc *Account, installDirs []string) {
 	}
 }
 
-// dpopJWKJSON 把桌面端档案里的 `dpop.privateJwk` 收敛成 wild-work 落盘用的最小 JWK JSON。
+// dpopJWKJSON 把桌面端档案里的 `dpop.privateJwk` 收敛成 wild-view 落盘用的最小 JWK JSON。
 //
 // **只保留 kty/crv/x/y/d 五个字符串键**，刻意丢掉 `ext` / `key_ops` 等非字符串字段：落盘值会被
 // refresh.go 的 dpopKey() 按 `map[string]string` 反序列化，混入 bool/数组会让整次解析失败并

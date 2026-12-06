@@ -108,6 +108,9 @@ func (a *App) adminPass() string {
 }
 
 // passBrief 口令指纹：改密码后旧 cookie 立即失效（prefix = SHA-256(密码) 前 8 字节的 hex）。
+//
+// 盐里的 "wildwork-admin:" 是**历史常量，刻意不改名**：它参与口令指纹计算，改动会让
+// 所有已登录面板的 cookie 立刻失效（无功能收益，只有无谓的重新登录）。
 func passBrief(pass string) string {
 	sum := sha256.Sum256([]byte("wildwork-admin:" + pass))
 	return hex.EncodeToString(sum[:8])

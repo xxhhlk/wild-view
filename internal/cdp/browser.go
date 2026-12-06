@@ -129,7 +129,7 @@ func Launch(ctx context.Context, opts Options) (*Browser, error) {
 	profile := opts.ProfileDir
 	if profile == "" {
 		var err error
-		profile, err = os.MkdirTemp("", "wildwork-cdp-*")
+		profile, err = os.MkdirTemp("", "wildview-cdp-*")
 		if err != nil {
 			return nil, fmt.Errorf("cdp: 创建临时 profile 失败: %w", err)
 		}

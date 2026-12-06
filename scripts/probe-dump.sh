@@ -2,15 +2,15 @@
 # probe-dump.sh 开发期「缓存利用率实地取证」探针。
 #
 # 做什么：对每个渠道各发 1~2 次真实对话请求（强制 stream=false 以拿**单包 usage**，
-# 避免在 SSE 里翻末帧），把上游原始响应 dump 到 $WILDWORK_DUMP_DIR。
+# 避免在 SSE 里翻末帧），把上游原始响应 dump 到 $WILDVIEW_DUMP_DIR。
 # 随后可用 summarize 子命令汇总每个渠道的 usage 字段，一眼看出谁有缓存数据。
 #
 # 前置条件：
 #   1. daemon 由已带 devdump 的构建启动（默认构建即含，见 AGENTS.md §8.5），
-#      且环境变量 WILDWORK_DUMP_DIR 已设置：
-#        export WILDWORK_DUMP_DIR="$PWD/temp/dump"
-#        go build -o dist/wild-work-devdump.exe ./cmd/wild-work
-#        WILDWORK_DUMP_DIR="$PWD/temp/dump" ./dist/wild-work-devdump.exe --no-tray
+#      且环境变量 WILDVIEW_DUMP_DIR 已设置：
+#        export WILDVIEW_DUMP_DIR="$PWD/temp/dump"
+#        go build -o dist/wild-view-devdump.exe ./cmd/wild-view
+#        WILDVIEW_DUMP_DIR="$PWD/temp/dump" ./dist/wild-view-devdump.exe --no-tray
 #      （不带 -tags devdump 的构建无 dump 能力：该开关恒为惰性）
 #   2. daemon 已加载各渠道账号（auths/ 目录）。
 #
@@ -22,9 +22,9 @@
 # 注意：会真实消耗各账号额度（每次约几十 token）。
 set -uo pipefail
 
-HOST="${WILDWORK_HOST:-http://127.0.0.1:7863}"
-API_KEY="${WILDWORK_API_KEY:-WildWorkAPI}"
-DUMP_DIR="${WILDWORK_DUMP_DIR:-$PWD/temp/dump}"
+HOST="${WILDVIEW_HOST:-${WILDWORK_HOST:-http://127.0.0.1:7863}}"
+API_KEY="${WILDVIEW_API_KEY:-${WILDWORK_API_KEY:-WildViewAPI}}"
+DUMP_DIR="${WILDVIEW_DUMP_DIR:-${WILDWORK_DUMP_DIR:-$PWD/temp/dump}}"
 OUT="$PWD/temp/probe"
 mkdir -p "$OUT"
 

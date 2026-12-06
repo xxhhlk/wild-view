@@ -49,7 +49,7 @@ func (l Listen) Addr() string {
 
 // SameAddr 判断两个 net.Listen 地址串是否指向同一个监听地址。
 // 空 host、0.0.0.0、:: 在 net.Listen 语义下都是「全部接口」，但字符串形式不同：
-// 旧版配置写 ":7863"（或 WILDWORK_LISTEN=":7777"）时 Host 为空，面板会把监听主机
+// 旧版配置写 ":7863"（或 WILDVIEW_LISTEN=":7777"）时 Host 为空，面板会把监听主机
 // 回显成 0.0.0.0，保存时回传 "0.0.0.0:7863"——字符串不等会被误判成「改了监听地址」，
 // 于是在同一端口上重新 net.Listen，Windows 下撞自身报「端口已被占用」。
 func SameAddr(a, b string) bool {
@@ -207,7 +207,7 @@ func Default() *Config {
 	return c
 }
 
-// Load 从文件读，再用 WILDWORK_* env 覆盖。
+// Load 从文件读，再用 WILDVIEW_* env 覆盖（旧名 WILDWORK_* 仍兼容）。
 func Load(path string) (*Config, error) {
 	c := Default()
 	if path != "" {

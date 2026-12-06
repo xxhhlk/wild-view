@@ -557,7 +557,7 @@ func callbackPage(ok bool, detail string) string {
 		`<title>` + title + `</title><style>body{font-family:system-ui,sans-serif;margin:40px;color:#344054}` +
 		`h1{font-size:20px;color:` + color + `}.d{color:#667085}small{color:#98a2b3}</style></head><body>` +
 		`<h1>` + title + `</h1>` + extra +
-		`<p><small>可以关闭本页面返回 wild-work。</small></p>` +
+		`<p><small>可以关闭本页面返回 wild-view。</small></p>` +
 		`<script>setTimeout(function(){window.close()},1500)</script></body></html>`
 }
 

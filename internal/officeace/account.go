@@ -19,7 +19,7 @@ import (
 //     V4/V11 签名访问控制面（积分查询、签到、client-permission-validate）。
 //     它由 refresh_token 经 DPoP 换得。
 //
-// 在 wild-work 的存储里，网关 Authorization 放进 auth.Auth.AccessToken，
+// 在 wild-view 的存储里，网关 Authorization 放进 auth.Auth.AccessToken，
 // base_url 放进 auth.Auth.ApiHost，其余扩展字段放进 auth.Auth.Extra。
 type Account struct {
 	ID        string // "<accountId>:<userId>"

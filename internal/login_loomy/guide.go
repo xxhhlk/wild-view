@@ -186,7 +186,7 @@ const guidePage = `<!DOCTYPE html>
 <body>
   <div class="card">
     <h1>登录 Loomy</h1>
-    <div class="sub">用你的手机号接收短信验证码完成登录。凭据只会保存在本机 wild-work 里，
+    <div class="sub">用你的手机号接收短信验证码完成登录。凭据只会保存在本机 wild-view 里，
       到期后（约 14 天）需要重新登录。</div>
 
     <label for="phone">手机号</label>

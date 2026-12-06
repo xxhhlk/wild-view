@@ -187,11 +187,15 @@ var ErrOAuthClientMissing = errors.New(
 //
 // 为什么需要它：凭据解析结果被 sync.Once 缓存，用户改了环境变量却没重启时，
 // 面板上只会重复同一条「缺凭据」——没有日志就无法区分「没设置」与「设置了但没生效」。
-const EnvDiagnoseOnStart = "WILDWORK_GEMINI_DIAG"
+const EnvDiagnoseOnStart = "WILDVIEW_GEMINI_DIAG"
+
+// legacyEnvDiagnoseOnStart 改名前的变量名，仍接受（旧排查步骤不至于静默失效）。
+const legacyEnvDiagnoseOnStart = "WILDWORK_GEMINI_DIAG"
 
 // logOAuthDiagnosis 在 EnvDiagnoseOnStart=1 时记一行凭据诊断（**绝不含凭据值**）。
 func logOAuthDiagnosis(status string) {
-	if strings.TrimSpace(os.Getenv(EnvDiagnoseOnStart)) != "1" {
+	if strings.TrimSpace(os.Getenv(EnvDiagnoseOnStart)) != "1" &&
+		strings.TrimSpace(os.Getenv(legacyEnvDiagnoseOnStart)) != "1" {
 		return
 	}
 	source := "本机 CLI"

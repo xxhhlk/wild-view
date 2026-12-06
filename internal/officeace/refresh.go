@@ -23,7 +23,7 @@ import (
 //   - 单账号续期单飞（single-flight），防止并发把同一一次性 token 用两次。
 //
 // 与参考实现的差异（如实说明）：未实现「读桌面端只读档案那条线（diskTokenUsed）与
-// 本工具轮换线并存」的多源挑选——wild-work 的 auth 文件就是唯一来源，磁盘档案不再参与，
+// 本工具轮换线并存」的多源挑选——wild-view 的 auth 文件就是唯一来源，磁盘档案不再参与，
 // 故无需多线取舍。若同一账号的 refresh_token 被本工具与 OfficeAce 桌面端**共用**，
 // 仍可能互踢；此时需在本工具重新登录一次以获得独立链路。
 func (c *Client) refreshToken(a *auth.Auth) error {

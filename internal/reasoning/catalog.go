@@ -4,7 +4,7 @@
 // low/high/xhigh（**没有 max**），国际版 deepseek-v4.1-flash 只认 high，
 // glm-5.1 / kimi-* / minimax-m3 只认 medium。客户端发别的档位时，上游**静默接受**
 // 而不报错（2026-09-25 实测：国际版发声明外的档位全部 200），因此错配不会失败，
-// 只会让档位语义失真；此前 wild-work 只对 2 个模型做固定三档压缩、
+// 只会让档位语义失真；此前 wild-view 只对 2 个模型做固定三档压缩、
 // 其余模型把标准档位原样透传，故存在真实错配。
 //
 // 数据来源三级（语义对齐 workbuddy2api/internal/upstream/effort_catalog.go）：

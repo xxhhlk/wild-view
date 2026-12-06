@@ -580,7 +580,7 @@ func main() {
 		// 表现为「面板看着一切正常、其实是别的实例在服务本端口」，
 		// 而两个进程共享同一数据目录，会重复签到并互相覆盖刷新出的 token。
 		fatal("监听 %s 失败：%v\n\n该端口可能已被占用（例如已有一个 wild-view 实例在运行）。\n"+
-			"请先退出已有实例，或改用 config.json 的 listen.port（也可用环境变量 WILDWORK_LISTEN）。",
+			"请先退出已有实例，或改用 config.json 的 listen.port（也可用环境变量 WILDVIEW_LISTEN）。",
 			cfg.Listen.Addr(), err)
 	}
 	// 地址必须落日志：启动弹窗可能被忽略或关掉，日志里始终留一份。
@@ -723,9 +723,9 @@ func main() {
 
 // workDir 解析数据目录（config.json / auths/ / data/ 的落点）。
 //
-//   - WILDWORK_HOME 显式指定时优先（测试/自定义布局用）；
+//   - WILDVIEW_HOME 显式指定时优先（测试/自定义布局用；旧名 WILDWORK_HOME 仍兼容）；
 //   - 运行在 macOS .app bundle 内（.../Xxx.app/Contents/MacOS）时改用
-//     ~/Library/Application Support/WildWork：bundle 内容对普通用户只读，
+//     ~/Library/Application Support/WildView：bundle 内容对普通用户只读，
 //     且写到包内会在替换/升级 app 时连同账号一起丢失；
 //   - 其余形态（CLI 二进制、Windows 便携包、Linux）沿用 exe 所在目录。
 func workDir() string {
@@ -750,7 +750,7 @@ func workDir() string {
 			}
 		}
 	}
-	// 默认落在可执行文件旁的独立子目录：与 wild-work 的 config.json / auths / data
+	// 默认落在可执行文件旁的独立子目录：与 wild-view 的 config.json / auths / data
 	// 不重名，两个程序可并存且不会互相覆盖凭据。
 	p := filepath.Join(dir, "wild-view-data")
 	if err := os.MkdirAll(p, 0o755); err == nil {

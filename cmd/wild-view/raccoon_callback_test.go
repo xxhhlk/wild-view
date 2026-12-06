@@ -17,7 +17,7 @@ import (
 //	`raccoon.SaveCallback` 也实现好了 —— 但 **cmd/wild-view/main.go 从未解析这个 flag**。
 //
 // 后果（不报错、不崩溃，但功能完全不可用）：
-//  1. 用户在网页点授权 → Windows 按注册表命令行拉起 `wild-work.exe --raccoon-callback <深链>`
+//  1. 用户在网页点授权 → Windows 按注册表命令行拉起 `wild-view.exe --raccoon-callback <深链>`
 //  2. 该进程**不知道**自己是回调子进程，于是又启动了一整份 daemon
 //     —— 端口被已有实例占用（日志 `listen … bind: Only one usage…`），
 //     而且它的启动自愈看到「残留的协议改写」→ 立刻 `RestoreProtocol` + `ClearCallback`

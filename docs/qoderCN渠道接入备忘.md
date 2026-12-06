@@ -34,9 +34,9 @@ Qoder（`provider.Qoder`，QoderWork 产品线，移植自 qoderwork2api）**并
 | `internal/login_qodercn/` | OAuth 设备流登录（client_id `e883ade2-...`，无 redirect_uri） |
 | `internal/auth/auth.go` | `LoadQoderCNDir`（glob `qodercn-*.json`）；`LoadQoderDir` 已排除该前缀防双计 |
 | `internal/provider/provider.go` | `QoderCN Kind = "qodercn"` |
-| `cmd/wild-work/main.go` | 装配：`state-qodercn.json` / `qcnPool` / `qcnUp` / `qcnSch`（签到时段=全局） |
+| `cmd/wild-view/main.go` | 装配：`state-qodercn.json` / `qcnPool` / `qcnUp` / `qcnSch`（签到时段=全局） |
 | `internal/app/app.go` | `StartLoginFor` / `Poll` 分支 / `completeQoderCNLogin` / reload / noExplicitCheckin 放行 / fees |
-| `cmd/wild-work/web/` | 「＋ QoderCN」按钮、CH_LABEL/CH_CLASS、CHANNEL_PRESETS |
+| `cmd/wild-view/web/` | 「＋ QoderCN」按钮、CH_LABEL/CH_CLASS、CHANNEL_PRESETS |
 
 凭据文件：`auths/qodercn-<uid>.json`（嵌套形，domain=qoder.com.cn，含机器指纹）。
 
@@ -66,7 +66,7 @@ Qoder（`provider.Qoder`，QoderWork 产品线，移植自 qoderwork2api）**并
 - `go build ./... && go vet ./... && go test ./...` 全绿
 - `internal/qodercn/qodercn_test.go`：编码回路、场景三级回退、缓存语义（无静态兜底）、
   上下文窗口优先级、签到 5 场景（领取/已领/回退/DISABLED/401 透传）、请求体模板形态、429 优先分类
-- `dist/wild-work.exe` 已重建，二进制含 qodercn 标识
+- `dist/wild-view.exe` 已重建，二进制含 qodercn 标识
 
 ## 7. 已知限制 / 后续
 
@@ -132,7 +132,7 @@ prompt 为「9 球称 3 次找异常球」多步推理题。
 4. ⚠️ `xhigh` 档在该模型上思考极长（180s 未结束）。这不是投影错误而是上游行为，
    但意味着**客户端选最高档可能撞超时**（本渠道 client timeout 180s）。
 
-**2026-09-24 经网关端到端复核**（验证「归一化 → 投影 → 上游」在 wild-work 全链路下同样生效）：
+**2026-09-24 经网关端到端复核**（验证「归一化 → 投影 → 上游」在 wild-view 全链路下同样生效）：
 
 副本实例（独立端口 / 独立 auths，不碰生产进程）+ 同一道推理题 × 2 次采样，
 指标取 `usage.completion_tokens_details.reasoning_tokens`（rtok；**不用思考字符数**）：
@@ -167,7 +167,7 @@ prompt 为「9 球称 3 次找异常球」多步推理题。
 复现/验证命令（`auths/` 下需有 `qoder-<uid>.json`）：
 
 ```bash
-WILDWORK_PROBE_CASES=1,12 go test -tags live ./internal/qoder/ -run TestLiveProbeEffort -v
+WILDVIEW_PROBE_CASES=1,12 go test -tags live ./internal/qoder/ -run TestLiveProbeEffort -v
 ```
 
 - 用例 1 走 `buildAgentBody` 产出的 `reasoningSpec{Enabled:false, Effort:""}` —— 正是

@@ -151,18 +151,36 @@ func OpenURL(url string) error {
 // ---------------------------------------------------------------------------
 
 const autostartKey = `Software\Microsoft\Windows\CurrentVersion\Run`
-const autostartValue = "wild-work"
+const autostartValue = "wild-view"
+
+// autostartKeyFor 测试注入点：空 = 生产 Run 键；非空时读写该键（测试用临时键，
+// 避免在单测里改用户的开机自启）。生产不得设置。
+var autostartKeyFor string
+
+func autostartKeyName() string {
+	if autostartKeyFor != "" {
+		return autostartKeyFor
+	}
+	return autostartKey
+}
+
+// legacyAutostartValue 改名前的 Run 键值名。旧实例（含已把该值指向本 exe 的部署）
+// 仍留着 `wild-work`；只写新名会让面板显示「未开启自启」，且开机被两条 Run 项各拉起一次。
+// 故读写两侧都处理旧值：开启时删旧写新，关闭时两个都删。
+const legacyAutostartValue = "wild-work"
 
 // SetAutostart 设置/取消当前 exe 的开机自启。
 func SetAutostart(on bool) error {
-	k, err := registry.OpenKey(registry.CURRENT_USER, autostartKey, registry.SET_VALUE)
+	k, err := registry.OpenKey(registry.CURRENT_USER, autostartKeyName(), registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
 	defer k.Close()
 	if !on {
-		if err := k.DeleteValue(autostartValue); err != nil && err != registry.ErrNotExist {
-			return err
+		for _, name := range []string{autostartValue, legacyAutostartValue} {
+			if err := k.DeleteValue(name); err != nil && err != registry.ErrNotExist {
+				return err
+			}
 		}
 		return nil
 	}
@@ -170,24 +188,35 @@ func SetAutostart(on bool) error {
 	if err != nil {
 		return err
 	}
-	return k.SetStringValue(autostartValue, `"`+exe+`" --autostart`)
+	if err := k.SetStringValue(autostartValue, `"`+exe+`" --autostart`); err != nil {
+		return err
+	}
+	// 迁移旧名：删除失败不阻断（可能本来就没有）。
+	_ = k.DeleteValue(legacyAutostartValue)
+	return nil
 }
 
-// AutostartEnabled 查询当前 exe 是否已设置开机自启。
+// AutostartEnabled 查询当前 exe 是否已设置开机自启（新名或旧名任一指向本 exe 即算）。
 func AutostartEnabled() bool {
-	k, err := registry.OpenKey(registry.CURRENT_USER, autostartKey, registry.QUERY_VALUE)
+	k, err := registry.OpenKey(registry.CURRENT_USER, autostartKeyName(), registry.QUERY_VALUE)
 	if err != nil {
 		return false
 	}
 	defer k.Close()
-	v, _, err := k.GetStringValue(autostartValue)
-	if err != nil {
-		return false
+	exe, exeErr := os.Executable()
+	for _, name := range []string{autostartValue, legacyAutostartValue} {
+		v, _, err := k.GetStringValue(name)
+		if err != nil || v == "" {
+			continue
+		}
+		if exeErr != nil {
+			return true
+		}
+		if strings.HasPrefix(v, `"`+exe+`"`) {
+			return true
+		}
 	}
-	if exe, err := os.Executable(); err == nil {
-		return strings.HasPrefix(v, `"`+exe+`"`)
-	}
-	return v != ""
+	return false
 }
 
 // OpenWithTextEditor 用记事本打开文件。

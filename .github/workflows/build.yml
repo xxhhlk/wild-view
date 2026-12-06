@@ -74,7 +74,7 @@ jobs:
           rsrc -ico cmd/wild-view/icon.ico -o cmd/wild-view/rsrc_windows_amd64.syso
 
       # 本仓约定：构建统一带 -tags devdump（devdump 取证能力常态编入；
-      # 运行期仍由 WILDWORK_DUMP_DIR 环境变量控制，未设置时零开销）。
+      # 运行期仍由 WILDVIEW_DUMP_DIR 环境变量控制，未设置时零开销）。
       - name: Build
         env:
           GOOS: ${{ matrix.goos }}

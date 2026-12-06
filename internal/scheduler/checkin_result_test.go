@@ -2,7 +2,7 @@
 // 必须自洽——「显示成功」与「标记可重试」不得同时出现。
 //
 // 触发场景（2026-10-17 本机实测，app.log 108810-108818 行）：Qoder 桌面端活动列表里该账号
-// 有 CLAIMABLE 活动，但 wild-work 解析失败落到 no_campaign → scheduler 给出
+// 有 CLAIMABLE 活动，但 wild-view 解析失败落到 no_campaign → scheduler 给出
 // ok=true + retryable=true：面板显示「签到成功」，toast 却报「暂未领到：无可用签到活动」。
 package scheduler
 

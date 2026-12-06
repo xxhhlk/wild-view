@@ -229,7 +229,7 @@ func (a *App) importRaccoon() (*ImportLocalResult, error) {
 	a.safeGo(func() { a.firstCheckinRaccoon(uid) })
 	return &ImportLocalResult{
 		Channel: "raccoon", UID: uid, File: filepath.Base(file),
-		Note: "access_token 约 2 小时有效，wild-work 会用 refresh_token 自动续期（上游会轮换 refresh_token，新值已随刷新落盘）",
+		Note: "access_token 约 2 小时有效，wild-view 会用 refresh_token 自动续期（上游会轮换 refresh_token，新值已随刷新落盘）",
 	}, nil
 }
 
@@ -682,7 +682,7 @@ func (a *App) importOfficeAce() (*ImportLocalResult, error) {
 		// 判据是**合并后**的结果（info.HasRefreshToken），故「本次导入没带、但旧文件里有」的账号不计入。
 		note += fmt.Sprintf("（其中 %d 个未取得 refresh_token，积分/签到需在本工具重新登录一次）", noRT)
 	}
-	note += "；每日签到的临时凭据约 2 小时有效，wild-work 会自动续期"
+	note += "；每日签到的临时凭据约 2 小时有效，wild-view 会自动续期"
 	return &ImportLocalResult{Channel: "officeace", UID: firstUID, File: firstFile, Note: note}, nil
 }
 

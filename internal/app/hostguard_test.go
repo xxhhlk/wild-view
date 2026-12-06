@@ -41,9 +41,9 @@ func TestIsLoopbackHost(t *testing.T) {
 		{"evil.com:7863", false},
 		{"192.168.1.5:7863", false},
 		{"10.0.0.7", false},
-		{"wildwork.local", false},
-		{"localhost.evil.com", false},   // 前缀伪装
-		{"127.0.0.1.evil.com", false},   // 后缀伪装
+		{"wildview.local", false},
+		{"localhost.evil.com", false}, // 前缀伪装
+		{"127.0.0.1.evil.com", false}, // 后缀伪装
 		{"not-a-host", false},
 	}
 	for _, tc := range cases {
@@ -62,7 +62,7 @@ func TestHostGuardRejectsNonLoopbackWithoutPassword(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	for _, host := range []string{"evil.com", "evil.com:7863", "192.168.1.5:7863", "wildwork.local", ""} {
+	for _, host := range []string{"evil.com", "evil.com:7863", "192.168.1.5:7863", "wildview.local", ""} {
 		reached = false
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/api/state", nil)
@@ -104,7 +104,7 @@ func TestHostGuardSkipsCheckWhenPasswordEnabled(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	for _, host := range []string{"evil.com:7863", "192.168.1.5:7863", "wildwork.local"} {
+	for _, host := range []string{"evil.com:7863", "192.168.1.5:7863", "wildview.local"} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "/api/state", nil)
 		req.Host = host

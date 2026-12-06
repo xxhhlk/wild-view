@@ -126,7 +126,7 @@ func (c *Client) httClient() *http.Client {
 // ---------------------------------------------------------------------------
 
 // userAgent 出站 UA。上游不校验指纹，这里如实标识本工具，便于上游侧排查异常流量。
-const userAgent = "WildWork/1.0 (codearts)"
+const userAgent = "WildView/1.0 (codearts)"
 
 // ---------------------------------------------------------------------------
 // provider.Upstream：不需要上游交互的能力

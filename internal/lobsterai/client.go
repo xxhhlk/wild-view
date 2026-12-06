@@ -263,7 +263,7 @@ func (c *Client) creditSummary(a *auth.Auth) (int64, []provider.ResourceItem, er
 	items := creditItems(data["creditItems"])
 	if total == 0 && len(items) == 0 {
 		// 协议 §7.2 的空判据：**「总额 0 且无明细」必须与「余额真的为 0」区分**。
-		// wild-work 的通道是 error（面板据此显示「查不到」而不是 0；creditSnapshot
+		// wild-view 的通道是 error（面板据此显示「查不到」而不是 0；creditSnapshot
 		// 也不会把 0 写进 pool 快照与 ledger 差分）。
 		//
 		// 为什么用 ErrPassthrough：它在本仓的语义是「请求级、不罚号、不轮转」，
