@@ -475,7 +475,7 @@ const isImportLocal = (ch) => IMPORT_LOCAL_CHANNELS.has(ch);
 // 支持「网页版自动登录」的渠道：后端拉起独立 profile 的浏览器，用户在网页里登录，
 // 后端经 CDP 捕获凭据（小浣熊：Cookie 里的 xhx_token）。
 // 小浣熊两个集合都命中 —— 弹窗里同时给「网页版登录」与「从客户端导入」两个动作。
-const WEB_LOGIN_CHANNELS = new Set(["raccoon"]);
+const WEB_LOGIN_CHANNELS = new Set(["raccoon", "loomy"]);
 const hasWebLogin = (ch) => WEB_LOGIN_CHANNELS.has(ch);
 // 无手动签到渠道的状态文案：国际版是「自动领日活奖励」，千问办公为「无签到」。
 const NO_CHECKIN_TAG = { workbuddyai: "自动领日活奖励" };
@@ -527,6 +527,95 @@ const CH_SUMMARY_ORDER = ["workbuddy", "workbuddyai", "traework", "qodercn", "qo
 // renderSummary 渠道积分汇总条：每渠道一行「可用总积分 / 临期」，末尾合计。
 // 数据全部来自 state.accounts（pool 实时值），与账号卡片同源；
 // 口径与 R17 一致：不可用额度只作角标、不进合计；credits_na（匿名）不参与合计。
+// hiddenChannels 用户手动隐藏的渠道集合（账号区「渠道显示」功能）。
+// 仅影响账号区与汇总条的展示，不影响后端路由/签到/额度刷新；持久化到 localStorage。
+const HIDDEN_CH_KEY = "acct-hidden-channels";
+let hiddenChannels = new Set();
+try {
+  const raw = JSON.parse(localStorage.getItem(HIDDEN_CH_KEY) || "[]");
+  if (Array.isArray(raw)) hiddenChannels = new Set(raw.filter((x) => typeof x === "string" && x));
+} catch (e) { hiddenChannels = new Set(); }
+
+function persistHiddenChannels() {
+  try { localStorage.setItem(HIDDEN_CH_KEY, JSON.stringify(Array.from(hiddenChannels))); } catch (e) { /* 忽略 */ }
+}
+function isChannelHidden(key) { return hiddenChannels.has(String(key || "")); }
+
+function setChannelHidden(key, hidden) {
+  key = String(key || "");
+  if (!key) return;
+  if (hidden) hiddenChannels.add(key); else hiddenChannels.delete(key);
+  persistHiddenChannels();
+  renderSummary();
+  renderAccounts();
+  applyChannelHidden();
+}
+
+// toggleHiddenChannelPicker 打开/收起渠道显示面板（面板里勾选可见渠道）。
+function toggleHiddenChannelPicker() {
+  const panel = $("hiddenChPanel");
+  if (!panel) return;
+  panel.classList.toggle("hidden");
+  if (!panel.classList.contains("hidden")) renderHiddenChannelPicker();
+}
+
+function renderHiddenChannelPicker() {
+  const panel = $("hiddenChPanel");
+  if (!panel) return;
+  const byCh = {};
+  for (const a of state.accounts || []) {
+    const g = a.group || "workbuddy";
+    byCh[g] = (byCh[g] || 0) + 1;
+  }
+  const keys = Array.from(new Set([...CH_SUMMARY_ORDER.filter((k) => byCh[k]), ...Object.keys(byCh).filter((k) => !CH_SUMMARY_ORDER.includes(k)), ...hiddenChannels]));
+  if (!keys.length) {
+    panel.innerHTML = '<div class="hint">暂无可配置的渠道</div>';
+    return;
+  }
+  panel.innerHTML = keys.map((k) => {
+    const n = byCh[k] || 0;
+    const checked = isChannelHidden(k) ? "" : "checked";
+    const label = `${chLabel(k)}${n ? ` (${n}号)` : ""}`;
+    return `<label class="hidden-ch-item"><input type="checkbox" data-hch="${esc(k)}" ${checked}><span>${esc(label)}</span></label>`;
+  }).join("") + `<div class="hidden-ch-actions"><button class="btn tiny" id="btnShowAllChannels">全部显示</button><button class="btn tiny" id="btnHideUnusedChannels">仅留有账号渠道</button></div>`;
+  panel.querySelectorAll("input[data-hch]").forEach((inp) => {
+    inp.addEventListener("change", () => setChannelHidden(inp.dataset.hch, !inp.checked));
+  });
+  const showAll = panel.querySelector("#btnShowAllChannels");
+  if (showAll) showAll.onclick = () => { hiddenChannels.clear(); persistHiddenChannels(); renderSummary(); renderAccounts(); applyChannelHidden(); renderHiddenChannelPicker(); };
+  const hideUnused = panel.querySelector("#btnHideUnusedChannels");
+  if (hideUnused) hideUnused.onclick = () => {
+    const by = {};
+    for (const a of state.accounts || []) { const g = a.group || "workbuddy"; by[g] = (by[g] || 0) + 1; }
+    hiddenChannels = new Set(keys.filter((k) => !by[k]));
+    persistHiddenChannels();
+    renderSummary(); renderAccounts(); applyChannelHidden(); renderHiddenChannelPicker();
+  };
+}
+
+// applyChannelHidden 账号区按隐藏集合切 .hidden（卡片与列表行共用同一条判据）。
+function applyChannelHidden() {
+  const grid = $("acctList");
+  if (!grid) return;
+  grid.querySelectorAll(".acct-card, .acct-row").forEach((card) => {
+    const key = card.dataset.group || "";
+    card.classList.toggle("hidden", isChannelHidden(key));
+  });
+  // 全部账号都被隐藏时给出恢复入口提示。
+  let tip = $("acctHiddenTip");
+  if (!tip) {
+    tip = document.createElement("div");
+    tip.id = "acctHiddenTip";
+    tip.className = "empty hidden";
+    grid.parentNode.insertBefore(tip, grid.nextSibling);
+  }
+  const units = grid.querySelectorAll(".acct-card, .acct-row");
+  const shown = Array.from(units).filter((u) => !u.classList.contains("hidden")).length;
+  const hide = units.length > 0 && shown === 0 && hiddenChannels.size > 0;
+  tip.classList.toggle("hidden", !hide);
+  if (hide) tip.textContent = `已隐藏 ${hiddenChannels.size} 个渠道的账号 · 点击上方「⛭ 渠道显示」恢复`;
+}
+
 function renderSummary() {
   const el = $("creditSummary");
   if (!el) return;
@@ -548,8 +637,10 @@ function renderSummary() {
 
   const fmt = (n) => n.toLocaleString("zh-CN");
   // 已知渠道按固定顺序，未知渠道（新增时）按字母序垫后，保证不丢行
-  const chs = CH_SUMMARY_ORDER.filter((k) => byCh[k])
+  const chsAll = CH_SUMMARY_ORDER.filter((k) => byCh[k])
     .concat(Object.keys(byCh).filter((k) => !CH_SUMMARY_ORDER.includes(k)).sort());
+  const hiddenInSummary = chsAll.filter((k) => isChannelHidden(k));
+  const chs = chsAll.filter((k) => !isChannelHidden(k));
 
   let total = 0, totalExp = 0, staleChs = 0;
   let html = `<span class="cs-title">积分汇总</span>`;
@@ -573,6 +664,11 @@ function renderSummary() {
     }
     html += `<span class="cs-chip"><span class="badge ${chClass(k)}">${esc(chLabel(k))}</span>`
       + `<span class="cs-n">${c.n}号</span>${body}</span>`;
+  }
+  if (hiddenInSummary.length) {
+    html += `<span class="cs-chip clickable cs-hidden" data-hidden-toggle="1" role="button" tabindex="0"`
+      + ` title="有 ${hiddenInSummary.length} 个渠道被隐藏，点击打开渠道显示设置">`
+      + `<span class="cs-n">已隐藏</span><span class="cs-num">${hiddenInSummary.length}渠道</span></span>`;
   }
   html += `<span class="cs-chip cs-total" title="各渠道可用积分合计（不含「不可用」与匿名通道）">`
     + `<span class="cs-title">合计</span><span class="cs-num">${fmt(total)}</span>`
@@ -672,6 +768,10 @@ function renderAccounts() {
     const pauseBtn = noCheckin ? "" : a.checkin_disabled
       ? `<button class="checkin-toggle on" title="恢复该账号的定时与手动签到" onclick="toggleCheckinPaused('${a.uid}', false)">恢复签到</button>`
       : `<button class="checkin-toggle" title="暂停该账号的定时与手动签到（不影响对话与余额刷新）" onclick="toggleCheckinPaused('${a.uid}', true)">暂停签到</button>`;
+    // 小浣熊新手任务（首次电脑端/手机端登录奖励，各 3000 分）：仅 raccoon 渠道显示。
+    const onboardingBtn = a.group === "raccoon"
+      ? `<button class="checkin-toggle" title="查看/领取新手任务（首次电脑端与手机端登录奖励，各 3000 分）" onclick="openRaccoonOnboarding('${a.uid}')">新手任务</button>`
+      : "";
     const nameHtml = `<span class="acct-name editable" title="点击修改显示名" onclick="openRename('${a.uid}','${esc(a.nickname || shortUid(a.uid)).replace(/'/g, "&#39;")}')">${esc(a.nickname || shortUid(a.uid))}</span>`;
 
     return `
@@ -688,10 +788,11 @@ function renderAccounts() {
       <div class="acct-uid">UID: ${esc(shortUid(a.uid))}</div>
       <div class="acct-mid">
         <div class="acct-credits" data-uid="${a.uid}"${noCredits ? "" : ` onmouseenter="showCreditDetail(event,'${a.uid}')" onmouseleave="hideCreditDetail()"`}>${creditsText(a)}</div>
-        <div class="acct-checkin">${coolingTag}${checkinTag}${modelCoolingTag(a)}${pauseBtn}</div>
+        <div class="acct-checkin">${coolingTag}${checkinTag}${modelCoolingTag(a)}${pauseBtn}${onboardingBtn}</div>
       </div>
     </div>`;
   }).join("");
+  applyChannelHidden();
 }
 
 // ---------- 列表视图（按渠道分组的单表；与卡片互斥） ----------
@@ -723,7 +824,10 @@ function acctRowHtml(a) {
     ? `<button class="checkin-toggle on" title="恢复该账号的定时与手动签到" onclick="toggleCheckinPaused('${a.uid}', false)">恢复签到</button>`
     : `<button class="checkin-toggle" title="暂停该账号的定时与手动签到（不影响对话与余额刷新）" onclick="toggleCheckinPaused('${a.uid}', true)">暂停签到</button>`;
   const noCredits = hasNoCredits(a.group);
-  const ops = `${checkinBtn}${pauseBtn}
+  const onboardingBtn = a.group === "raccoon"
+    ? `<button class="checkin-toggle" title="查看/领取新手任务（首次电脑端与手机端登录奖励，各 3000 分）" onclick="openRaccoonOnboarding('${a.uid}')">新手任务</button>`
+    : "";
+  const ops = `${checkinBtn}${pauseBtn}${onboardingBtn}
     ${noCredits ? "" : `<span class="icon-op" title="刷新积分" onclick="refreshOne('${a.uid}')">↻</span>`}
     <span class="icon-op danger" title="删除账号" onclick="removeAcct('${a.uid}')">✕</span>`;
   const name = esc(a.nickname || shortUid(a.uid)).replace(/'/g, "&#39;");
@@ -943,6 +1047,38 @@ async function toggleCheckinPaused(uid, paused) {
   } catch (e) { toast(e.message); }
 }
 
+// openRaccoonOnboarding 小浣熊新手任务弹层：查询任务状态 + 逐条领取。
+// 任务只有两条（电脑端/手机端首登奖励），面板价值集中在「一键全领」上。
+async function openRaccoonOnboarding(uid) {
+  let st;
+  try {
+    st = await api("/api/raccoon/onboarding?uid=" + encodeURIComponent(uid));
+  } catch (e) { toast(e.message); return; }
+  const tasks = st.tasks || [];
+  const undone = tasks.filter((t) => !t.done);
+  if (!undone.length) {
+    toast("小浣熊新手任务已全部领取（或无可显示的任务）");
+    return;
+  }
+  const uidShort = uid.length > 18 ? uid.slice(0, 14) + "…" : uid;
+  const lines = tasks.map((t) => `${t.done ? "✅" : "⬜"} ${t.title}（${t.points} 分）`).join("\n");
+  if (!confirm(`账号 ${uidShort}\n${lines}\n\n领取未完成的 ${undone.length} 条？`)) return;
+  let got = 0, failed = 0;
+  for (const t of undone) {
+    try {
+      const r = await api("/api/raccoon/onboarding_claim", { uid, task_key: t.key });
+      got += r.points || 0;
+      toast(`「${t.title}」：${r.granted ? `领取成功 +${r.points} 分` : "上游早已发放过（已登记为已领取）"}`);
+    } catch (e) {
+      failed++;
+      toast(`「${t.title}」领取失败：${e.message}`, 8000);
+    }
+  }
+  if (got > 0) toast(`新手任务共入账 ${got} 分`);
+  if (failed) toast(`${failed} 条领取失败，可稍后重试（幂等，不会重复加分）`, 8000);
+  await loadState();
+}
+
 async function refreshOne(uid) {
   try {
     const r = await api("/api/account/refresh", { uid });
@@ -1056,6 +1192,24 @@ function promptLogin(channel) {
   if (hasWebLogin(channel)) {
     pendingAction = "login";
     $("lcTitle").textContent = "添加 " + name + " 账号";
+    if (channel === "loomy") {
+      // Loomy 不拉浏览器、不捕获凭据：表单在**面板里**弹（跨机/手机网关下 127.0.0.1 引导页打不开）。
+      // 它没有 refresh 端点，所以不存在「互踢 / 自动续期」那一段说明。
+      $("lcMsg").innerHTML = `点击「登录${name}」会在<b>本面板里</b>打开一个短信登录弹层，`
+        + `请在其中输入手机号、接收并填写短信验证码，登录完成后本工具会自动保存账号。`
+        + `<div class="glm-warn" style="margin-top:10px">`
+        + `<div class="glm-warn-title">⚠️ 关于登录有效期</div>`
+        + `Loomy 的登录态<b>约 14 天</b>到期，且上游<b>没有刷新接口</b> —— `
+        + `到期后需要重新点「登录${name}」再登一次，或改用「从客户端导入」重新读取已登录客户端的凭据。`
+        + `</div>`
+        + `也可以改用「从客户端导入」：直接读取本机已登录客户端的凭据。`;
+      $("btnLoginConfirm").textContent = "登录" + name;
+      altBtn.textContent = "从客户端导入";
+      altBtn.classList.remove("hidden");
+      altBtn.onclick = () => { pendingAction = "import"; confirmLogin(); };
+      $("loginConfirmOverlay").classList.remove("hidden");
+      return;
+    }
     $("lcMsg").innerHTML = `点击「登录${name}」会打开一个<b>独立的浏览器窗口</b>（不影响你日常浏览器的登录态），`
       + `请在其中正常登录（扫码 / 手机号 / 微信均可），登录完成后本工具会自动捕获凭据并保存账号。`
       + `<div class="glm-warn" style="margin-top:10px">`
@@ -1280,6 +1434,10 @@ async function startLogin(channel, accountLabel) {
   try {
     const r = await api("/api/login/start", { channel, account_label: accountLabel || "" });
     const url = r.auth_url;
+    // Loomy：表单由面板承载，auth_url 恒为空 ⇒ 必须在「无链接」判定之前分流。
+    // 必须同时起轮询：账号是后端在 pollLogin 里落盘并刷新的，前端不起轮询就永远停在
+    // 「正在保存账号…」。
+    if (channel === "loomy") { openLoomyDialog(); startLoginPoll(); return; }
     if (!url) { toast("无法获取登录链接"); return; }
     $("loginTitle").textContent = `添加 ${chLabel(channel)} 账号`;
     hideOpenLink();
@@ -1359,6 +1517,9 @@ function startLoginPoll() {
         stopLoginPoll();
         resetLoginPaste();
         $("loginOverlay").classList.add("hidden");
+        // Loomy 的短信弹层同样要收尾（它不依赖 loginOverlay）。
+        const ls = $("loomyOverlay");
+        if (ls) ls.classList.add("hidden");
         toast("登录完成，正在同步账号…");
         await loadState();
         refreshFees();
@@ -1368,6 +1529,83 @@ function startLoginPoll() {
 }
 function stopLoginPoll() {
   if (loginPoll) { clearInterval(loginPoll); loginPoll = null; }
+}
+
+// ---------- Loomy 短信登录弹层 ----------
+// 表单在面板里，而不是网关机上的 127.0.0.1 引导页：面板本来就可达（局域网/远程/手机网关都行），
+// 而 127.0.0.1 在用户那台电脑上指向用户自己。msgid 全程只在服务端，前端不持有也不回传。
+let loomySendTimer = null;
+
+function openLoomyDialog() {
+  $("loomyPhone").value = "";
+  $("loomyCode").value = "";
+  $("loomyMsg").textContent = "";
+  $("btnLoomySend").disabled = false;
+  $("btnLoomySend").textContent = "获取验证码";
+  $("btnLoomySubmit").disabled = false;
+  $("loomyOverlay").classList.remove("hidden");
+  $("loomyPhone").focus();
+}
+
+function loomyDigits(el) { return (el.value || "").replace(/\D/g, ""); }
+
+function loomySendCode() {
+  const phone = loomyDigits($("loomyPhone"));
+  if (phone.length !== 11) { $("loomyMsg").textContent = "请输入 11 位手机号"; return; }
+  $("btnLoomySend").disabled = true;
+  // 发码在途时锁住「登录」：否则用户抢在回包前提交，服务端还没有 msgid，
+  // 会被误报成「没有下发记录」。
+  $("btnLoomySubmit").disabled = true;
+  $("loomyMsg").textContent = "正在发送验证码…";
+  api("/api/login/loomy/send_code", { phone })
+    .then((res) => {
+      $("loomyMsg").textContent = res.message || "验证码已发送";
+      $("loomyCode").focus();
+      let left = 60;
+      clearInterval(loomySendTimer);
+      loomySendTimer = setInterval(() => {
+        left -= 1;
+        if (left <= 0) {
+          clearInterval(loomySendTimer); loomySendTimer = null;
+          $("btnLoomySend").disabled = false;
+          $("btnLoomySend").textContent = "获取验证码";
+          return;
+        }
+        $("btnLoomySend").textContent = `${left}s 后重发`;
+      }, 1000);
+    })
+    .catch((e) => { $("loomyMsg").textContent = e.message || "验证码发送失败"; })
+    .finally(() => { $("btnLoomySubmit").disabled = false; });
+}
+
+function loomySubmit() {
+  const phone = loomyDigits($("loomyPhone"));
+  const code = loomyDigits($("loomyCode"));
+  if (phone.length !== 11) { $("loomyMsg").textContent = "请输入 11 位手机号"; return; }
+  if (!code) { $("loomyMsg").textContent = "请输入短信验证码"; return; }
+  $("btnLoomySubmit").disabled = true;
+  $("loomyMsg").textContent = "正在登录…";
+  api("/api/login/loomy/submit", { phone, code })
+    .then((res) => {
+      if (res.ok) {
+        $("loomyMsg").textContent = res.message || "登录成功，正在保存账号…";
+        return;
+      }
+      $("loomyMsg").textContent = res.message || "登录失败，请重试";
+    })
+    .catch((e) => { $("loomyMsg").textContent = e.message || "登录失败，请重试"; })
+    .finally(() => { $("btnLoomySubmit").disabled = false; });
+}
+
+function bindLoomyDialog() {
+  $("btnLoomySend").onclick = loomySendCode;
+  $("btnLoomySubmit").onclick = loomySubmit;
+  $("btnLoomyCancel").onclick = () => {
+    $("loomyOverlay").classList.add("hidden");
+    // 取消要通知后端收尾（否则会话与 4 分钟计时器白留着，卡片会一直显示「登录中」）。
+    api("/api/login/cancel", {}).catch(() => {});
+    stopLoginPoll();
+  };
 }
 
 // ---------- ModelScope 添加（粘贴 ms- Access Token） ----------
@@ -1764,6 +2002,13 @@ function bind() {
     b.onclick = () => setAcctView(b.dataset.view);
   });
   syncAcctViewSeg();
+  $("btnShowHiddenChannels").onclick = (e) => { e.stopPropagation(); toggleHiddenChannelPicker(); };
+  // 汇总条末尾的「已隐藏 N 渠道」chip 点击打开设置（事件委托到容器上）。
+  const csEl = $("creditSummary");
+  if (csEl) csEl.addEventListener("click", (e) => {
+    const chip = e.target.closest ? e.target.closest("[data-hidden-toggle]") : null;
+    if (chip) toggleHiddenChannelPicker();
+  });
   $("btnCheckinAll").onclick = checkinAll;
   $("btnRefreshAll").onclick = refreshAll;
   $("btnAddTime").onclick = addTime;
@@ -1785,6 +2030,7 @@ function bind() {
   $("btnSubmitCallback").onclick = submitLoginCallback;
   $("lcCallbackUrl").addEventListener("keydown", (e) => { if (e.key === "Enter") submitLoginCallback(); });
   $("btnCancelLogin").onclick = cancelLogin;
+  bindLoomyDialog(); // Loomy 短信登录弹层（表单在面板里，不再 window.open 本机引导页）
   $("btnRefreshFees").onclick = refreshFees;
   // 模型查找面板（纯前端）：入口按钮 + 关闭 + 输入即过滤 + 结果点击复制完整 ID。
   $("btnModelSearch").onclick = openModelSearch;

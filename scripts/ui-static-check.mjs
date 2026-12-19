@@ -94,7 +94,7 @@ const window = { addEventListener: () => {}, location: { search: "" } };
 // 源码改写：注入 state + 导出函数
 const patched =
   raw.replace(/let state = null;/, "let state = " + JSON.stringify(FAKE_STATE) + ";") +
-  "\n; globalThis.__T = { renderAccounts, renderSummary, renderFees, refreshFees, showOpenLink, hideOpenLink, toHalfWidthAscii, addTime, commitTime, closeTimeEditor, delTime, saveTimes, loadState, renderCreditDetail, setAcctView, acctView: () => acctView, setDetail: (uid, d) => { detailState = { uid, page: 0 }; detailCache[uid] = d; }, setState: (s) => { state = s; } };";
+  "\n; globalThis.__T = { renderAccounts, renderSummary, renderFees, refreshFees, showOpenLink, hideOpenLink, toHalfWidthAscii, addTime, commitTime, closeTimeEditor, delTime, saveTimes, loadState, renderCreditDetail, setAcctView, acctView: () => acctView, setChannelHidden, isChannelHidden, setDetail: (uid, d) => { detailState = { uid, page: 0 }; detailCache[uid] = d; }, setState: (s) => { state = s; } };";
 
 // fetch 记录桩：checkin_times 变更要能断言「没点确定就不发请求」。
 // POST /api/config/checkin_times 会「落库」，后续 /api/state 必须回新值——
@@ -238,6 +238,19 @@ check("汇总可用 = 2050+2686 = 4736", sum.includes("4,736"), sum.slice(0, 160
 check("汇总临期 = 100", sum.includes("临期100"));
 check("汇总含合计", sum.includes("合计"));
 
+// ---- 场景 2.5：渠道显示/隐藏（纯前端展示开关）----
+T.setChannelHidden("traework", true);
+T.renderSummary();
+const sumHidden = document.getElementById("creditSummary").innerHTML;
+check("隐藏渠道后汇总条不再列该渠道", !sumHidden.includes("TraeWork"), sumHidden.slice(0, 200));
+check("隐藏后合计不计该渠道", !sumHidden.includes("4,736"), sumHidden.slice(0, 200));
+check("汇总条给出已隐藏入口", sumHidden.includes("已隐藏") && sumHidden.includes("1渠道"));
+check("隐藏集合已持久化到 localStorage", raw.includes("acct-hidden-channels"));
+T.setChannelHidden("traework", false);
+T.renderSummary();
+check("恢复显示后汇总条重新包含该渠道", document.getElementById("creditSummary").innerHTML.includes("TraeWork"));
+check("恢复显示后已隐藏入口消失", !document.getElementById("creditSummary").innerHTML.includes("已隐藏"));
+T.setState(FAKE_STATE);
 // ---- 场景 3：签到时间「手动选」（2026-10-21 用户报「添加没法手动选」）----
 // 旧实现：点「＋」直接塞入当前时刻，想要别的时间只能先加再删。现改为就地展开
 // <input type="time">，选完点「确定」才写盘；取消/未选不发任何请求。

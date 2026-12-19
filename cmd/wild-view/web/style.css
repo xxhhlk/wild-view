@@ -148,6 +148,17 @@ body {
 /* 渠道 chip 可点击筛选账号：整条作为按钮，选中态加边高亮 */
 .cs-chip.clickable { cursor: pointer; }
 .cs-chip.clickable:hover { border-color: var(--primary); }
+
+/* 渠道显示/隐藏（账号管理页）：隐藏面板 + 汇总条「已隐藏」chip */
+.cs-chip.cs-hidden { background: #fff7ed; border-color: #fed7aa; color: #b45309; }
+.hidden-ch-panel {
+  display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
+  margin: -4px 0 12px; padding: 10px 12px;
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+}
+.hidden-ch-item { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.hidden-ch-actions { display: flex; gap: 6px; margin-left: auto; }
+.acct-card.hidden, .acct-row.hidden { display: none; }
 .cs-chip.clickable:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .cs-chip.clickable.on { border-color: var(--primary); background: #eff6ff; }
 .cs-chip.cs-all { padding: 3px 10px; }

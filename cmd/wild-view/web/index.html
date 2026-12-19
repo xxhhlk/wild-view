@@ -65,14 +65,17 @@
       <button class="btn primary" id="btnRefreshAll">刷新积分</button>
       <button class="btn" id="btnCheckinAll">全部签到</button>
       <div class="fn-spacer"></div>
+      <button class="btn" id="btnShowHiddenChannels" title="按渠道显示/隐藏账号区（仅影响展示，不影响签到与刷新）">⛭ 渠道显示</button>
       <div class="seg" id="acctViewSeg" title="切换账号视图：卡片（浏览，默认）/ 列表（按渠道分组，一行一个账号）">
         <button class="seg-btn active" data-view="card">卡片</button>
         <button class="seg-btn" data-view="list">列表</button>
       </div>
     </div>
+    <div id="hiddenChPanel" class="hidden-ch-panel hidden"></div>
     <div id="creditSummary" class="credit-summary hidden" title="各渠道积分汇总（与账号卡片同源）"></div>
     <!-- 账号区：卡片网格 / 列表两视图在同一容器内互斥渲染（容器切 .list-mode） -->
     <div id="acctList" class="acct-grid"></div>
+    <div id="acctHiddenTip" class="empty hidden"></div>
     <div id="acctEmpty" class="empty hidden">还没有账号，点击上方按钮添加</div>
     </div>
 
@@ -174,6 +177,36 @@
         <a class="btn small hidden" id="lcOpenLink" href="#" target="_blank" rel="noopener noreferrer">打开登录页</a>
         <button class="btn small" id="btnCopyUrl">复制链接</button>
         <button class="btn small danger" id="btnCancelLogin">取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Loomy 短信登录弹层：表单由面板承载（旧实现是网关机上的 127.0.0.1 引导页，
+     手机/远程网关下用户在自己电脑上打不开）。这里只做：收手机号 → 请求验证码 → 提交验证码；
+     msgid 与校验全在服务端。 -->
+<div class="overlay hidden" id="loomyOverlay">
+  <div class="modal">
+    <div class="modal-title">添加 Loomy 账号</div>
+    <div class="modal-body">
+      <div class="hint">用手机号接收短信验证码完成登录。凭据只保存在本工具里；Loomy 登录态约 14 天到期，届时需重新登录。</div>
+      <div class="cfg-section">
+        <div class="row">
+          <label class="lbl wide" for="loomyPhone">手机号</label>
+          <input class="input grow" id="loomyPhone" type="tel" inputmode="numeric" maxlength="11"
+                 autocomplete="off" placeholder="11 位手机号">
+          <button class="btn small primary" id="btnLoomySend">获取验证码</button>
+        </div>
+        <div class="row">
+          <label class="lbl wide" for="loomyCode">短信验证码</label>
+          <input class="input grow" id="loomyCode" type="text" inputmode="numeric" maxlength="6"
+                 autocomplete="one-time-code" placeholder="6 位验证码">
+        </div>
+      </div>
+      <div class="hint" id="loomyMsg"></div>
+      <div class="login-buttons">
+        <button class="btn small primary" id="btnLoomySubmit">登录</button>
+        <button class="btn small danger" id="btnLoomyCancel">取消</button>
       </div>
     </div>
   </div>

@@ -1588,6 +1588,32 @@ func (a *App) SubmitGLMToken(refreshToken string) (string, error) {
 	return r.UID, nil
 }
 
+// RaccoonOnboardingStatus 小浣熊新手任务面板快照（只读本地台账，零上游；按 uid 分桶）。
+func (a *App) RaccoonOnboardingStatus(uid string) raccoon.OnboardingStatus {
+	return raccoon.OnboardingStatusOf(a.stateDir(), uid)
+}
+
+// ClaimRaccoonOnboarding 领取一条新手任务（幂等；granted=false 也算已落定）。
+func (a *App) ClaimRaccoonOnboarding(uid, taskKey string) (map[string]any, error) {
+	rt := a.runtime(provider.Raccoon)
+	if rt == nil || rt.Pool == nil {
+		return nil, errors.New("小浣熊渠道未就绪")
+	}
+	acct := rt.Pool.AuthByUID(uid)
+	if acct == nil {
+		return nil, fmt.Errorf("未找到小浣熊账号 %s", uid)
+	}
+	granted, points, row, err := raccoon.New().ClaimOnboardingTask(acct, taskKey, a.stateDir())
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"granted": granted,
+		"points":  points,
+		"task":    row,
+	}, nil
+}
+
 // SubmitModelscopeToken 提交用户粘贴的 `ms-` Access Token：校验 → 落盘 → 重载账号池。
 // region="ai" 走国际站，其余走国内站；两区 token 不通用，故分别落 modelscope*/modelscopeai*。
 func (a *App) SubmitModelscopeToken(token, region string) (string, error) {
@@ -3248,6 +3274,69 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid})
+	})
+	// 小浣熊新手任务（首次电脑端/手机端登录奖励，各 3000 分）。
+	mux.HandleFunc("GET /api/raccoon/onboarding", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, a.RaccoonOnboardingStatus(r.URL.Query().Get("uid")))
+	})
+	mux.HandleFunc("POST /api/raccoon/onboarding_claim", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			UID     string `json:"uid"`
+			TaskKey string `json:"task_key"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		out, err := a.ClaimRaccoonOnboarding(req.UID, req.TaskKey)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	})
+	// Loomy 短信登录（面板承载）：网关可能跑在手机/无桌面主机上，用户在自己电脑上
+	// 打开面板 —— 任何 127.0.0.1:<port> 引导页都指向用户自己的机器，必然打不开。
+	// 表单搬进面板，msgid 与三级兜底全部留在服务端（前端不持有也不回传）。
+	// 鉴权两道：① 走 guardMux（设了密码就要求会话）；② 再拒「非环回监听却没设密码」——
+	// 手改 config.json 能绕过 SetListen 的准入，而这两个端点会替用户发短信、试验证码。
+	loomySMSAllowed := func(w http.ResponseWriter) bool {
+		a.mu.Lock()
+		pass, listen := strings.TrimSpace(a.cfg.AdminPass), a.cfg.Listen
+		a.mu.Unlock()
+		if pass != "" || listen.IsLoopback() {
+			return true
+		}
+		apiError(w, http.StatusConflict, "面板监听在非环回地址且未设置管理密码：短信登录会替任何人向任意手机号发验证码，请先在设置里保存管理密码")
+		return false
+	}
+	mux.HandleFunc("POST /api/login/loomy/send_code", func(w http.ResponseWriter, r *http.Request) {
+		if !loomySMSAllowed(w) {
+			return
+		}
+		var req struct {
+			Phone string `json:"phone"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if _, err := loginloomy.SendCode(newLoginClient(provider.Loomy), strings.TrimSpace(req.Phone)); err != nil {
+			// 失败不置终态：用户可就地重试，故回 200 + ok=false。
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "验证码已下发，请查收手机短信（5 分钟内有效）"})
+	})
+	mux.HandleFunc("POST /api/login/loomy/submit", func(w http.ResponseWriter, r *http.Request) {
+		if !loomySMSAllowed(w) {
+			return
+		}
+		var req struct {
+			Phone string `json:"phone"`
+			Code  string `json:"code"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		if _, err := loginloomy.SubmitCode(newLoginClient(provider.Loomy), strings.TrimSpace(req.Phone), strings.TrimSpace(req.Code)); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "message": err.Error()})
+			return
+		}
+		// 成功：凭据由 Start 时就起的 pollLogin 取走并落盘，这里只回执。
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "message": "登录成功，正在保存账号…"})
 	})
 
 	mux.HandleFunc("POST /api/account/checkin", func(w http.ResponseWriter, r *http.Request) {
