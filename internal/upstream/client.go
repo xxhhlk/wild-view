@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"wild-view/internal/auth"
@@ -212,6 +213,7 @@ type Client struct {
 	BillingBaseCN   string
 	ChatBaseGlobal  string
 	BillingBaseGlob string
+	refreshFailures sync.Map // UID -> refreshFailure
 }
 
 // New 生产默认值。Transport 加固：禁 h2 + Dial 超时/keepalive + TLS 握手超时 + ResponseHeaderTimeout。
@@ -320,12 +322,12 @@ func (c *Client) RefreshToken(a *auth.Auth) error {
 		return err
 	}
 	url := c.chatBase(a) + "/v2/plugin/auth/token/refresh"
-	req, err := http.NewRequest(http.MethodPost, url, nil)
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader("{}"))
 	if err != nil {
 		return err
 	}
 	RefreshHeaders(req, a)
-	data, err := c.doJSON(req)
+	data, err := c.refreshData(a.UID, req)
 	if err != nil {
 		log.Printf("workbuddy refresh failed uid=%s err=%v", a.UID, err)
 		return err
@@ -337,7 +339,7 @@ func (c *Client) RefreshToken(a *auth.Auth) error {
 		Domain       string `json:"domain"`
 	}
 	if err := json.Unmarshal(data, &tok); err != nil || tok.AccessToken == "" {
-		err := fmt.Errorf("refresh_failed: no accessToken in response — re-login required")
+		err := fmt.Errorf("WorkBuddy 续期响应缺少有效的 accessToken")
 		log.Printf("workbuddy refresh failed uid=%s err=%v", a.UID, err)
 		return err
 	}

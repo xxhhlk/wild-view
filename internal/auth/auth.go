@@ -632,9 +632,20 @@ func (a *Auth) AdoptJWTExpiry() {
 // jwtExpiry 解出 JWT payload 的 exp（Unix 秒）；非 JWT/无 exp 时返回 0。
 // 不校验签名：用途仅是从本地凭证自身的 payload 读出自报到期时刻。
 func jwtExpiry(token string) int64 {
+	_, exp := jwtWindow(token)
+	return exp
+}
+
+// JWTWindow 只读取自报的签发及到期时间，供续期调度使用。
+func (a *Auth) JWTWindow() (iat, exp int64) {
+	return jwtWindow(a.JWT())
+}
+
+// jwtWindow 是 JWTWindow 的无锁实现（token 由调用方快照传入）。
+func jwtWindow(token string) (iat, exp int64) {
 	parts := strings.Split(token, ".")
 	if len(parts) < 2 {
-		return 0
+		return 0, 0
 	}
 	p := parts[1]
 	if r := len(p) % 4; r != 0 {
@@ -642,15 +653,18 @@ func jwtExpiry(token string) int64 {
 	}
 	raw, err := base64.URLEncoding.DecodeString(p)
 	if err != nil {
-		return 0
+		return 0, 0
 	}
 	var payload struct {
-		Exp int64 `json:"exp"`
+		Iat json.RawMessage `json:"iat"`
+		Exp int64           `json:"exp"`
 	}
 	if json.Unmarshal(raw, &payload) != nil {
-		return 0
+		return 0, 0
 	}
-	return payload.Exp
+	// 其他渠道只看 exp，缺失或非数值 iat 不应干扰它们。
+	_ = json.Unmarshal(payload.Iat, &iat)
+	return iat, payload.Exp
 }
 
 // LoadMinimaxDir 扫描 MiniMax Code（中国版）渠道凭证（minimax-*.json）。

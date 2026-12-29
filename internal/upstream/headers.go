@@ -68,14 +68,18 @@ func BillingHeaders(req *http.Request, a *auth.Auth) {
 	}
 }
 
-// RefreshHeaders refresh 端点专属头（X-Refresh-Token 只允许出现在这里）。
-// **调用方必须持有 a.Lock()**（本函数直接读 a.RefreshToken，不加锁——
-// 若调用方未持锁，与 keepalive 刷新写回构成数据竞争）。
+// RefreshHeaders 只在持有 a.Lock 的续期请求里读取 refresh token。
 func RefreshHeaders(req *http.Request, a *auth.Auth) {
 	CommonHeaders(req, a)
 	req.Header.Set("X-Refresh-Token", a.RefreshToken)
+	domain := a.Domain
+	if domain == "" {
+		domain = req.URL.Host
+	}
+	req.Header.Set("X-Domain", domain)
 	if a.EnterpriseID != "" {
 		req.Header.Set("X-Enterprise-Id", a.EnterpriseID)
+		req.Header.Set("X-Tenant-Id", a.EnterpriseID)
 	}
 	req.Header.Set("X-Auth-Refresh-Source", "plugin")
 }

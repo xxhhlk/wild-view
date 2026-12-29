@@ -33,7 +33,9 @@ type Client struct {
 	liveIDs map[string]bool
 
 	// Base 网关基址（默认 GatewayBase）；测试注入 httptest 假上游用，生产不设。
-	Base string
+	Base          string
+	WorkspaceBase string
+	dailyClaims   sync.Map // UID -> *dailyClaim
 }
 
 // baseURL 生效的网关基址。
@@ -42,6 +44,14 @@ func (c *Client) baseURL() string {
 		return b
 	}
 	return GatewayBase
+}
+
+// workspaceBaseURL 生效的工作区基址。
+func (c *Client) workspaceBaseURL() string {
+	if b := strings.TrimRight(strings.TrimSpace(c.WorkspaceBase), "/"); b != "" {
+		return b
+	}
+	return WorkspaceBase
 }
 
 // New 默认 180s 超时（查询请求统一使用）。
@@ -432,19 +442,12 @@ func firstInt(vals ...*int64) *int64 {
 	return nil
 }
 
-// DailyCheckin 实现 provider.Upstream（**无业务日**的窄接口）。
-//
-// 本渠道的真实领取是 PET-WORK 领奖，请求体**必须**带服务端业务日 + 配置版本 + 档位
-// （见 checkin.go）。本方法拿不到业务日，故**永远返回错误**，绝不假成功：
-// 返回 nil 会让调度器记一次「已签到」，而实际一分钱没领到。
-//
-// 正确的入口是 DailyCheckinReport（带业务日），调度器在拿到快照后用业务日调用它。
 func (c *Client) DailyCheckin(a *auth.Auth) error {
-	return &provider.Error{
-		Kind: provider.ErrClient,
-		Msg: "loomy: 宠物打工领奖需要服务端业务日（/api/v1/pet-work 快照里的 businessDate），" +
-			"不能走无参签到入口；请改用 DailyCheckinReport 或面板的「领取每日积分」",
+	report, err := c.DailyCheckinReport(a)
+	if err == nil && report.Status.Retryable() {
+		return fmt.Errorf("loomy: %s", report.Msg)
 	}
+	return err
 }
 
 // ---------------------------------------------------------------------------

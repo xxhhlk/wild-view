@@ -1,45 +1,9 @@
-// checkin.go Loomy「宠物每日打工」奖励领取（2026-10-17 接入）。
-//
-// # 机制结论（先说清楚，避免误解这个包在做什么）
-//
-// Loomy 没有独立的「每日签到 / 每日领取」端点。全客户端（electron 源码 805 个文件
-// + 渲染 bundle）里 "签到" / "daily-checkin" / "claimDaily" / "领取每日" 的命中数都是 0。
-// 与「每日积分」相关的真实机制有两条，且都不是「登录就发」：
-//
-//  1. 每日赠送额度 5000（dailyBalance）—— 上游服务端惰性刷新。
-//     官方 UI 原文（dist/assets/main-*.js）：
-//     "每日赠送积分会在你每日登录后自动刷新为 5000"
-//     它按 dailyCycleDate（服务端业务日）滚动，用户无需、也没有任何"领取"动作。
-//     本包不碰它：读余额（GET /api/v1/points/records）就已能反映刷新结果。
-//
-//  2. 宠物每日打工奖励（0~1000 积分，按档发放）—— 这才是真正"需要领"的东西。
-//     端点（points-service.js:434-450 / :416-418）：
-//     GET  /api/v1/pet-work          -> 快照：enabled / businessDate / config / status
-//     POST /api/v1/pet-work/rewards  -> 领奖：{businessDate, configVersion, reachedTierId}
-//     发放判据由服务端计算（pet-work-service.js:1071-1124 在开轮前查快照取 enabled，
-//     达标后 :979-1069 发领奖请求），客户端只提交「业务日 + 配置版本 + 已达档位」。
-//
-// # 为什么本工具拿不到这份积分（核心限制，必须如实说明）
-//
-// 档位分 = sessionWeight*sessionIndex + depthWeight*depthIndex，输入是该账号的
-// 有效对话轮次（recordValidTurn，pet-work-service.js:1227）。本工具是 API 网关：
-// 它转发用户的对话请求，但不产生轮次归属，也拿不到用户在官方客户端里的轮次统计。
-// 本机 pet-work.json 的实测旁证：三个账号在 2026-10-17 都是
-// earnedPointsToday=0 / rewardedTierIds=[] / sessions={} —— 当天没有轮次就没有积分。
-//
-// 因此本包不假装能每天凭空领到积分：
-//   - 我们只能把 businessDate + configVersion 如实上报，让上游按它自己的统计判；
-//   - granted=false 且无档位 = 未达档位 -> 明确的可重试状态 + error，绝不报 claimed。
-//
-// # 鉴权（points-service.js:123-125）
-//
-// 积分面只发 token 头（不是 Authorization）；信封成功码是字符串 "000000"，
-// 登录失效是 HTTP 200 + code 100002 —— 与本包 Classify 的既有口径一致。
 package loomy
 
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -59,11 +23,6 @@ const PetWorkConfigVersion = "pet-work-v1"
 // PetWorkTier1 最低档位 ID。拿不到快照里的档位表时的兜底。
 const PetWorkTier1 = "tier_1"
 
-// BusinessDateOf 取该账号当前的服务端业务日（读 pet-work 快照）。
-//
-// 供 DailyCheckinReport 内部两步式使用（先取业务日、再调 ClaimPetWorkReward）；
-// 也可被外部单独调用，用于「只看今天有没有可领的活动、先不发领奖请求」。
-// 活动未开启或快照不可用时返回空串（调用方据此跳过本轮，不去打领奖接口）。
 func (c *Client) BusinessDateOf(a *auth.Auth) (string, error) {
 	d, ok, err := c.PetWorkSnapshot(a)
 	if err != nil {
@@ -75,40 +34,27 @@ func (c *Client) BusinessDateOf(a *auth.Auth) (string, error) {
 	return d.BusinessDate, nil
 }
 
-// DailyCheckinReport 实现 provider.CheckinReporter（**标准签到契约**，无业务日参数）。
-//
-// # 为什么是它，而不是另立一套「带业务日的接口」
-//
-// Loomy 的领奖请求体必须带服务端业务日，而上游业务日只能从 pet-work 快照读。
-// 早先的实现思路是「另立 DatedCheckinReporter + 让调度器先取快照再调用」，但那要求改动
-// 调度器与 app 的签到链路；那段接线最终没有落地 ⇒ 本渠道的签到实际上**没有任何入口**
-// （面板按钮不可用、定时任务全关），功能等于没做。
-//
-// 现在改为：本方法自己完成「取业务日 → 领奖」两步，于是既有的三条签到链路
-// （面板手动 / 全部签到 / 定时签到）**零改动**即可驱动 Loomy。
-//
-// # 代价与边界（如实说明）
-//
-//   - 每次签到 = 2 次上游往返（快照 + 领奖）。每天最多 3 次（各签到时刻一次），
-//     合计个位数请求，完全在 §0.1「最小化上游请求」之内。
-//   - 快照拿不到业务日（活动未开）时**不打领奖接口**，直接返回可重试状态。
-//   - 快照本身失败（网络/401/形状异常）时如实返回错误；401 会带 ErrSessionDead
-//     类型，由调度器的 isSessionDead 判定为终态（需人工重新登录），不在这里吞掉。
 func (c *Client) DailyCheckinReport(a *auth.Auth) (provider.CheckinReport, error) {
-	date, err := c.BusinessDateOf(a)
-	if err != nil {
-		uid := ""
-		if a != nil {
-			uid = a.UID
-		}
-		log.Printf("loomy checkin uid=%s status=error msg=pet-work 快照失败 err=%v", uid, err)
-		// 保留原始 err（可能是 *provider.Error{ErrSessionDead}）——调度器要靠 errors.As 判终态。
-		return provider.CheckinReport{
-			Status: provider.CheckinError,
-			Msg:    "读 pet-work 快照失败：" + truncate(err.Error(), 200),
-		}, err
+	daily, dailyErr := c.ClaimDailyCheckIn(a)
+	var pe *provider.Error
+	if daily.Status == provider.CheckinNoToken || (errors.As(dailyErr, &pe) && pe.Kind == provider.ErrSessionDead) {
+		return daily, dailyErr
 	}
-	return c.ClaimPetWorkReward(a, date)
+	pet, petErr := c.petWorkReport(a, "")
+	msg := daily.Msg + "；" + pet.Msg
+	switch {
+	case daily.Status == provider.CheckinClaimed || pet.Status == provider.CheckinClaimed:
+		return provider.CheckinReport{Status: provider.CheckinClaimed, Msg: msg, Amount: daily.Amount + pet.Amount}, nil
+	case errors.As(petErr, &pe) && pe.Kind == provider.ErrSessionDead:
+		return provider.CheckinReport{Status: provider.CheckinError, Msg: msg}, petErr
+	case dailyErr != nil:
+		return provider.CheckinReport{Status: provider.CheckinError, Msg: msg}, dailyErr
+	case daily.Status == provider.CheckinAlready:
+		return provider.CheckinReport{Status: provider.CheckinAlready, Msg: msg}, nil
+	default:
+		pet.Msg = msg
+		return pet, petErr
+	}
 }
 
 // pointsEnvelope 积分面统一信封。Code 可能是字符串（"000000"）也可能是数字。
@@ -168,6 +114,7 @@ type petWorkSnapshot struct {
 		Enabled       bool   `json:"enabled"`
 		BusinessDate  string `json:"businessDate"`
 		ConfigVersion string `json:"configVersion"`
+		Version       string `json:"version"`
 		DailyMax      int64  `json:"dailyMaxPoints"`
 		Tiers         []struct {
 			TierID string `json:"tierId"`
@@ -230,6 +177,9 @@ func (s petWorkSnapshot) nextTier() string {
 // configVersionOf 取快照里的配置版本（config.configVersion 优先，回退顶层，最后兜底常量）。
 func (s petWorkSnapshot) configVersionOf() string {
 	if v := strings.TrimSpace(s.Config.ConfigVersion); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(s.Config.Version); v != "" {
 		return v
 	}
 	if v := strings.TrimSpace(s.ConfigVersion); v != "" {
@@ -346,88 +296,44 @@ func (c *Client) PetWorkSnapshot(a *auth.Auth) (PetWorkDaily, bool, error) {
 //	401 / code 100002                -> *provider.Error{ErrSessionDead}
 //	429 / 5xx / 形状突变             -> CheckinError（429 在 Classify 里优先于余额类判定）
 func (c *Client) ClaimPetWorkReward(a *auth.Auth, businessDate string) (provider.CheckinReport, error) {
-	uid := ""
-	if a != nil {
-		uid = a.UID
-	}
-	ret := func(st provider.CheckinStatus, amount int64, msg string, err error) (provider.CheckinReport, error) {
-		log.Printf("loomy checkin uid=%s status=%s claimed=%t amount=%d msg=%s err=%v",
-			uid, st, st == provider.CheckinClaimed, amount, msg, err)
-		return provider.CheckinReport{Status: st, Msg: msg, Amount: amount}, err
-	}
-
 	if session(a) == "" {
-		return ret(provider.CheckinNoToken, 0, "账号缺少 session，无法领取（请重新登录或从本机客户端导入）", nil)
+		return provider.CheckinReport{Status: provider.CheckinNoToken, Msg: "账号缺少 session，请重新登录或导入"}, nil
 	}
-	businessDate = strings.TrimSpace(businessDate)
-	if businessDate == "" {
-		// 没有业务日就不发请求：服务端会以 100001 拒绝（grantPetWorkReward 的必填校验），
-		// 白发一次只消耗上游风控额度。
-		return ret(provider.CheckinNoCampaign, 0, "暂时拿不到 Loomy 服务端业务日，跳过本轮（稍后重试）", nil)
+	if strings.TrimSpace(businessDate) == "" {
+		return provider.CheckinReport{Status: provider.CheckinNoCampaign, Msg: "宠物打工缺少业务日"}, nil
 	}
-	return c.grantPetWorkRewards(a, businessDate, ret)
+	return c.petWorkReport(a, strings.TrimSpace(businessDate))
 }
 
-// grantPetWorkRewards 先读快照确定档位与配置版本，再发一次领奖请求。
-func (c *Client) grantPetWorkRewards(a *auth.Auth, businessDate string,
-	ret func(provider.CheckinStatus, int64, string, error) (provider.CheckinReport, error),
-) (provider.CheckinReport, error) {
-	// 1) 快照：拿 configVersion 与档位表（这些字段以服务端值为权威）。
-	sResp, sRaw, err := c.pointsRequest(http.MethodGet, EpPetWork, a, nil)
+func (c *Client) petWorkReport(a *auth.Auth, expectedDate string) (provider.CheckinReport, error) {
+	ret := func(st provider.CheckinStatus, amount int64, msg string, err error) (provider.CheckinReport, error) {
+		log.Printf("loomy pet-work uid=%s status=%s amount=%d", a.UID, st, amount)
+		return provider.CheckinReport{Status: st, Msg: msg, Amount: amount}, err
+	}
+	snap, enabled, err := c.PetWorkSnapshot(a)
 	if err != nil {
-		return ret(provider.CheckinError, 0, "读取宠物打工快照失败："+truncate(err.Error(), 80), err)
+		return ret(provider.CheckinError, 0, "读取宠物打工快照失败", err)
 	}
-	if sResp.StatusCode != http.StatusOK {
-		perr := &provider.Error{Kind: Classify(sResp.StatusCode, string(sRaw)), Status: sResp.StatusCode,
-			Msg: truncate(string(sRaw), 200)}
-		if perr.Kind == provider.ErrSessionDead {
-			return ret(provider.CheckinError, 0, "session 已失效，待重新登录后重试", perr)
-		}
-		return ret(provider.CheckinError, 0, fmt.Sprintf("读取宠物打工快照失败 HTTP %d", sResp.StatusCode), perr)
+	if !enabled {
+		return ret(provider.CheckinNoCampaign, 0, "宠物打工活动未开启", nil)
 	}
-	if k := businessErrKind(string(sRaw)); k == provider.ErrSessionDead {
-		return ret(provider.CheckinError, 0, "session 已失效，待重新登录后重试",
-			&provider.Error{Kind: k, Status: sResp.StatusCode, Msg: truncate(string(sRaw), 200)})
+	if snap.BusinessDate == "" || (expectedDate != "" && snap.BusinessDate != expectedDate) {
+		return ret(provider.CheckinNoCampaign, 0, "宠物打工业务日缺失或已切换，跳过本轮", nil)
 	}
-	sEnv, sErr := decodePointsEnvelope(sRaw)
-	if sErr != nil || !sEnv.ok() {
-		return ret(provider.CheckinError, 0, "宠物打工快照无法解析（上游形状可能已变更）",
-			errCheckinShape("snapshot", string(sRaw)))
-	}
-	var snap petWorkSnapshot
-	if len(sEnv.Data) > 0 {
-		if err := json.Unmarshal(sEnv.Data, &snap); err != nil {
-			return ret(provider.CheckinError, 0, "宠物打工快照 data 无法解析（上游形状可能已变更）",
-				errCheckinShape("snapshot.data", string(sEnv.Data)))
-		}
-	}
-	if !snap.Enabled {
-		return ret(provider.CheckinNoCampaign, 0, "Loomy 宠物打工活动当前未开启", nil)
-	}
-	if want := strings.TrimSpace(snap.BusinessDate); want != "" && want != businessDate {
-		// 业务日已跨天：用服务端口径重来一轮，而不是拿旧日期去撞校验。
-		return ret(provider.CheckinNoCampaign, 0,
-			fmt.Sprintf("业务日已切换（%s -> %s），本轮跳过，下一轮按新业务日重试", businessDate, want), nil)
+	if snap.Capped || snap.NextTierID == "" {
+		return ret(provider.CheckinAlready, 0, fmt.Sprintf("今日宠物打工积分已领取（%d 分）", snap.EarnedPointsToday), nil)
 	}
 
-	// 2) 已领完就不发请求（duplicate 请求换一次 HTTP 往返没有意义）。
-	tier := snap.nextTier()
-	if snap.Status.DailyRewardCapped || tier == "" {
-		return ret(provider.CheckinAlready, 0,
-			fmt.Sprintf("今日宠物打工积分已领取（%d 分）", snap.Status.EarnedPointsToday), nil)
-	}
-
-	// 3) 领奖：只发服务端定义的三个字段（points-service.js:434-450）。
 	body, _ := json.Marshal(map[string]string{
-		"businessDate":  businessDate,
-		"configVersion": snap.configVersionOf(),
-		"reachedTierId": tier,
+		"businessDate":  snap.BusinessDate,
+		"configVersion": snap.ConfigVersion,
+		"reachedTierId": snap.NextTierID,
 	})
 	resp, raw, err := c.pointsRequest(http.MethodPost, EpPetWorkRewards, a, body)
 	if err != nil {
 		return ret(provider.CheckinError, 0, "领奖请求失败："+truncate(err.Error(), 80), err)
 	}
-	return interpretReward(resp.StatusCode, raw, snap.Status.EarnedPointsToday, ret)
+	return interpretReward(resp.StatusCode, raw, snap.EarnedPointsToday, ret)
 }
 
 // interpretReward 把领奖回执翻译成结构化状态。
@@ -481,7 +387,7 @@ func interpretReward(st int, raw []byte, earnedBefore int64,
 	if d.Duplicate != nil && *d.Duplicate {
 		return ret(provider.CheckinAlready, 0, "今日宠物打工积分已领取", nil)
 	}
-	if d.Status.DailyRewardCapped {
+	if d.Status.DailyRewardCapped && (d.Granted == nil || !*d.Granted) {
 		return ret(provider.CheckinAlready, 0,
 			fmt.Sprintf("今日宠物打工积分已封顶（%d 分）", d.Status.EarnedPointsToday), nil)
 	}
@@ -498,9 +404,9 @@ func interpretReward(st int, raw []byte, earnedBefore int64,
 
 	// 7) 未达档位（本工具最常见的结果，必须如实上报）。
 	if len(d.GrantedTierIDs) == 0 && d.Granted != nil && !*d.Granted {
-		msg := "Loomy 宠物打工未达发放档位（上游按该账号的有效对话轮次计算），本次未获得积分"
+		msg := "宠物打工未达发放档位"
 		if earnedBefore > 0 {
-			msg = fmt.Sprintf("今日已获得 %d 分，未达到下一档位，本次未获得积分", earnedBefore)
+			msg = fmt.Sprintf("宠物打工今日已获得 %d 分，未达到下一档位", earnedBefore)
 		}
 		return ret(provider.CheckinError, 0, msg,
 			fmt.Errorf("loomy：宠物打工未达档位（granted=%v duplicate=%v earnedBefore=%d）",

@@ -1,13 +1,95 @@
 package app
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 
+	"wild-view/internal/ledger"
+	"wild-view/internal/loomy"
 	"wild-view/internal/provider"
+	"wild-view/internal/scheduler"
 )
+
+func TestLoomyDailyCheckinThroughScheduler(t *testing.T) {
+	var reads, writes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case loomy.EpPointsSummary:
+			reads.Add(1)
+			if writes.Load() == 0 {
+				io.WriteString(w, `{"success":true,"data":{"dailyCheckIn":{"status":"available","businessDate":"2026-12-29"}}}`)
+				return
+			}
+			io.WriteString(w, `{"success":true,"data":{"dailyCheckIn":{"status":"claimed","businessDate":"2026-12-29"}}}`)
+		case loomy.EpDailyCheckIn:
+			writes.Add(1)
+			io.WriteString(w, `{"success":true,"data":{"dailyCheckIn":{"status":"claimed","amount":2000,"businessDate":"2026-12-29"}}}`)
+		case loomy.EpPetWork:
+			io.WriteString(w, `{"code":"000000","data":{"enabled":false}}`)
+		case loomy.EpPointsV1:
+			if writes.Load() == 0 {
+				io.WriteString(w, `{"code":"000000","data":{"balance":0}}`)
+				return
+			}
+			io.WriteString(w, `{"code":"000000","data":{"balance":2000}}`)
+		default:
+			t.Errorf("未预期的请求 %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	up := &loomy.Client{HTTP: srv.Client(), Base: srv.URL, WorkspaceBase: srv.URL}
+	a, p := newTestApp(t, provider.Loomy, up, "lm-test")
+	acct := p.AuthByUID("lm-test")
+	acct.RefreshToken = ""
+	lg, err := ledger.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lg.Close()
+	rt := a.runtime(provider.Loomy)
+	rt.Scheduler = scheduler.New(scheduler.Config{Pool: p, Upstream: up, Name: "loomy", Ledger: lg, MultiCheckinPerDay: true})
+	mux := http.NewServeMux()
+	a.HandleAPI(mux)
+	for _, path := range []string{"/api/account/checkin", "/api/account/checkin_all"} {
+		if status, _ := loomyPost(t, mux, path, map[string]any{"uid": acct.UID}); status != http.StatusBadRequest {
+			t.Fatalf("关闭纯签到时 %s 返回 %d", path, status)
+		}
+	}
+	a.firstCheckinLoomy(acct.UID)
+	if _, err := a.RefreshCredits(acct.UID); err != nil {
+		t.Fatal(err)
+	}
+	if reads.Load() != 0 || writes.Load() != 0 {
+		t.Fatal("关闭签到或查询余额时触发了签到")
+	}
+	if err := a.SetCheckinEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	p.SetCheckinDisabled(acct.UID, true)
+	if res, err := a.CheckinAccount(acct.UID); err != nil || !res.Paused || reads.Load() != 0 {
+		t.Fatalf("暂停签到时发出了请求 %+v %v", res, err)
+	}
+	p.SetCheckinDisabled(acct.UID, false)
+	lg.DiffCredits("loomy", acct.UID, 0, []provider.ResourceItem{{Name: "积分", Usable: true}})
+	res, err := a.CheckinAccount(acct.UID)
+	if err != nil || !res.OK || res.Remain != 2000 || !strings.Contains(res.Msg, "2000") {
+		t.Fatalf("首次签到 %+v err=%v", res, err)
+	}
+	st := lg.Query(1, func(string) (string, string) { return "test", "loomy" })
+	if st.Credit.Earn != 2000 {
+		t.Errorf("领取 2000 分，实际记入 %d 分", st.Credit.Earn)
+	}
+	all := a.CheckinAll()
+	if len(all) != 1 || !all[0].OK || writes.Load() != 1 || reads.Load() != 2 {
+		t.Errorf("再次签到 %+v，领取 %d 次", all, writes.Load())
+	}
+}
 
 // 本测试锁定「Loomy 的每日积分领取已接线且不会再静默失效」（2026-10-17）。
 //

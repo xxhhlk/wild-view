@@ -2,7 +2,12 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
+	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -15,7 +20,95 @@ import (
 	"wild-view/internal/pool"
 	"wild-view/internal/provider"
 	"wild-view/internal/scheduler"
+	"wild-view/internal/upstream"
 )
+
+func TestWorkBuddyCreditRenewal(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		transient bool
+	}{{"轮换并保存", false}, {"临时拒绝仍能查余额", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var refresh, reads atomic.Int32
+			now := time.Now()
+			claims := fmt.Sprintf(`{"iat":%d,"exp":%d}`, now.Add(-20*24*time.Hour).Unix(), now.Add(8*24*time.Hour).Unix())
+			old := "e30." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/v2/plugin/auth/token/refresh":
+					refresh.Add(1)
+					if tc.transient {
+						w.WriteHeader(503)
+						io.WriteString(w, `{"code":12153}`)
+						return
+					}
+					io.WriteString(w, `{"code":0,"data":{"accessToken":"new","refreshToken":"rotated","expiresIn":2419200}}`)
+				case "/v2/billing/meter/get-user-resource":
+					reads.Add(1)
+					want := "new"
+					if tc.transient {
+						want = old
+					}
+					if r.Header.Get("Authorization") != "Bearer "+want || r.Header.Get("X-Refresh-Token") != "" {
+						t.Error("余额请求凭据错误")
+					}
+					io.WriteString(w, `{"code":0,"data":{"Response":{"Data":{"Accounts":[{"PackageName":"test","CapacityRemain":321}]}}}}`)
+				default:
+					t.Errorf("未预期的接口 %s", r.URL.Path)
+				}
+			}))
+			defer srv.Close()
+			up := &upstream.Client{HTTP: srv.Client(), ChatBaseCN: srv.URL, BillingBaseCN: srv.URL}
+			a, p := newTestApp(t, provider.WorkBuddy, up, "wb-test")
+			acct := p.AuthByUID("wb-test")
+			acct.AccessToken, acct.Domain, acct.ExpiresAt = old, "", now.Add(8*24*time.Hour).Unix()
+			acct.FilePath = filepath.Join(a.cfg.AuthDir, "workbuddy-test.json")
+			if err := acct.SaveAtomic(); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			a.StartCreditAutoRefresh(ctx, []provider.Kind{provider.WorkBuddy}, time.Hour)
+			cancel()
+			a.bgRefresh.Wait()
+			if st, _ := p.Status(acct.UID); st.Credits != 321 || st.Disabled {
+				t.Errorf("自动查询后余额 %d，停用 %t", st.Credits, st.Disabled)
+			}
+			if got, err := a.RefreshCredits(acct.UID); err != nil || got != 321 {
+				t.Errorf("手动查询结果 %d %v", got, err)
+			}
+			if reads.Load() != 2 || refresh.Load() != 1 {
+				t.Errorf("查询 %d 次，续期 %d 次", reads.Load(), refresh.Load())
+			}
+			raw, err := os.ReadFile(acct.FilePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved, err := auth.Parse(raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.transient {
+				if saved.AccessToken != old || saved.RefreshToken != "r" {
+					t.Error("失败时持久化凭据发生变化")
+				}
+			} else if saved.AccessToken != "new" || saved.RefreshToken != "rotated" {
+				t.Error("轮换未持久化")
+			}
+		})
+	}
+}
+
+func TestLateUnauthorizedReusesNewCredential(t *testing.T) {
+	up := &fakeUpstream{}
+	a, p := newTestApp(t, provider.WorkBuddy, up, "late")
+	acct := p.AuthByUID("late")
+	old := acct.AccessTokenValue()
+	acct.AccessToken = "new"
+	err := &provider.Error{Kind: provider.ErrSessionDead, Status: http.StatusUnauthorized}
+	if !a.refreshIfSessionDead(a.runtime(provider.WorkBuddy), acct, old, err) || up.refreshCalls.Load() != 0 {
+		t.Fatal("收到旧令牌的延迟 401 后应直接使用新令牌重试")
+	}
+}
 
 // fakeUpstream 只实现 UserResource / RefreshToken，其余为空实现。
 type fakeUpstream struct {

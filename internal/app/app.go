@@ -1205,9 +1205,6 @@ func (a *App) firstCheckinRaccoon(uid string) {
 //   - domain/apiHost 对齐 internal/loomy 的调用前缀；
 //   - refreshToken 留空：Loomy **没有任何 refresh 端点**，session 约 14 天到期后
 //     只能重新登录（或重新从客户端导入）。留空还能让 scheduler 跳过必然失败的保活。
-//
-// 刻意**不**做登录即签到：internal/loomy 没有签到端点（见 noExplicitCheckin 的说明），
-// 硬加一次请求只会产生一条无意义的失败流水。
 func (a *App) completeLoomyLogin(r loginloomy.Result) {
 	uid := strings.TrimSpace(r.UID)
 	if uid == "" {
@@ -1243,18 +1240,9 @@ func (a *App) completeLoomyLogin(r loginloomy.Result) {
 	a.reloadAccounts()
 	a.finishLogin()
 	a.afterAccountAdded(provider.Loomy)
-	// 登录后立即领一次宠物打工奖励：此时凭据刚拿到，若该账号今天在官方客户端已有
-	// 有效对话轮次，这一步就能把已达档位的奖励领掉，不必等到下一个签到时刻。
-	// 与 raccoon 同款（firstCheckinRaccoon）：**走调度器**，领到的积分才会进流水账；
-	// 失败只记日志，不影响「登录成功」这个主结果。
 	a.safeGo(func() { a.firstCheckinLoomy(uid) })
 }
 
-// firstCheckinLoomy 新账号首次签到（领宠物打工奖励）+ 积分兜底。
-//
-// 与 firstCheckinRaccoon 同形：走调度器的 CheckinAccount，因而领到的积分会经
-// Ledger.RecordCheckinEarn 进流水；随后独立刷一次余额，保证新账号首屏数字正确。
-// 幂等：未达档位时上游返回 granted=false，不会重复发放。
 func (a *App) firstCheckinLoomy(uid string) {
 	if !a.CheckinEnabled() {
 		return
@@ -2121,18 +2109,22 @@ const CreditRefreshInterval = 10 * time.Minute
 // 例如 token 已在别处（另一实例/客户端）被轮换、或上次刷新后未落盘，
 // 此时本地仍显示「有效」而上游已拒绝 → 不刷新就永久卡在 401（积分恒为 0、明细恒为空）。
 // 故必须对 401 本身做一次「刷新 + 重试」。
-func (a *App) refreshIfSessionDead(rt *Runtime, au *auth.Auth, err error) bool {
+func (a *App) refreshIfSessionDead(rt *Runtime, au *auth.Auth, usedToken string, err error) bool {
 	var ue *provider.Error
 	if !errors.As(err, &ue) || ue.Kind != provider.ErrSessionDead {
 		return false
 	}
-	if au.RefreshToken == "" {
+	if au.RefreshTokenValue() == "" {
 		return false
 	}
 	log.Printf("session dead, refreshing platform=%s uid=%s", rt.Kind, au.UID)
 	// 单飞：同一账号的并发 401 只放一次刷新出去（同一 refresh_token 被并发消费必然一方冲突）。
 	// 此处刻意不做 NeedsRefresh 重检 —— session 已被上游作废，而本地 expiresAt 可能还没到期。
 	rerr := provider.RefreshOnce(au, func() error {
+		// 迟到的 401 可能来自刚轮换掉的旧令牌。
+		if au.AccessTokenValue() != usedToken {
+			return nil
+		}
 		if err := rt.Upstream.RefreshToken(au); err != nil {
 			return err
 		}
@@ -2167,8 +2159,18 @@ func (a *App) refreshIfSessionDead(rt *Runtime, au *auth.Auth, err error) bool {
 // 区间内消耗量——面板「同屏两个数字对不上」实为时差而非上游口径问题（已实测同响应内
 // 上游汇总字段==明细池相加）。hover 明细也回写后，弹层展开那一刻全屏数字同源于同一响应。
 func (a *App) creditSnapshot(rt *Runtime, au *auth.Auth) (remain int64, items []provider.ResourceItem, expiring, unusable int64, err error) {
+	if _, ok := rt.Upstream.(provider.RefreshLeadProvider); ok && au.RefreshTokenValue() != "" {
+		if err := provider.RenewIfNeeded(au, rt.Upstream, 10*time.Minute); err != nil {
+			log.Printf("credit token refresh failed platform=%s uid=%s err=%v", rt.Kind, au.UID, err)
+			var pe *provider.Error
+			if au.NeedsRefresh(0) || (errors.As(err, &pe) && pe.Kind == provider.ErrSessionDead) {
+				return 0, nil, 0, 0, err
+			}
+		}
+	}
+	usedToken := au.AccessTokenValue()
 	remain, items, err = rt.Upstream.UserResourceDetail(au)
-	if err != nil && a.refreshIfSessionDead(rt, au, err) {
+	if err != nil && a.refreshIfSessionDead(rt, au, usedToken, err) {
 		remain, items, err = rt.Upstream.UserResourceDetail(au)
 	}
 	if err != nil {
@@ -2210,9 +2212,6 @@ func (a *App) creditTotals(rt *Runtime, au *auth.Auth) (usable, expiring, unusab
 
 // StartCreditAutoRefresh 后台定期刷新指定渠道的账号积分。
 // 启动立即刷一次，之后每隔 interval 一次；单账号失败不影响其他账号。
-//
-// 范围限制在传入的 kinds：国内版 workbuddy 有自己的签到刷新途径，
-// 不纳入此循环，以免改变其行为。
 func (a *App) StartCreditAutoRefresh(ctx context.Context, kinds []provider.Kind, interval time.Duration) {
 	if interval <= 0 {
 		interval = CreditRefreshInterval
@@ -2235,23 +2234,13 @@ func (a *App) StartCreditAutoRefresh(ctx context.Context, kinds []provider.Kind,
 					if au == nil {
 						continue
 					}
-					// token 临近过期时先刷新（国际版 token 有效期长，通常不触发）。
-					// 走单飞：本循环与请求路径/保活/费率是并发的，同账号并发刷新会互相作废 refresh_token。
-					if au.NeedsRefresh(10 * time.Minute) {
-						if err := provider.RefreshOnce(au, func() error {
-							if !au.NeedsRefresh(10 * time.Minute) {
-								return nil // 已被并发的另一次刷新刷过
-							}
-							if rerr := rt.Upstream.RefreshToken(au); rerr != nil {
-								return rerr
-							}
-							if serr := au.SaveAtomic(); serr != nil {
-								log.Printf("credit auto-refresh token save failed platform=%s uid=%s err=%v", k, st.UID, serr)
-							}
-							return nil
-						}); err != nil {
+					// 支持提前续期的渠道在手动、自动和明细查询共用的 creditSnapshot 中处理。
+					if _, ok := rt.Upstream.(provider.RefreshLeadProvider); !ok {
+						if err := provider.RenewIfNeeded(au, rt.Upstream, 10*time.Minute); err != nil {
 							log.Printf("credit auto-refresh token refresh failed platform=%s uid=%s err=%v", k, st.UID, err)
-							continue
+							if !errors.Is(err, provider.ErrRefreshSave) {
+								continue
+							}
 						}
 					}
 					usable, expiring, unusable, err := a.creditTotals(rt, au)
@@ -4099,28 +4088,17 @@ func (a *App) refreshCatalogAccount(rt *Runtime, uid string, au *auth.Auth, nick
 	sc.UID = uid
 	sc.Nickname = nickname
 
-	// 先确保 token 有效：与额度循环/其他查询并发时靠单飞避免重复消费 refresh token。
-	if au.NeedsRefresh(10 * time.Minute) {
-		if err := provider.RefreshOnce(au, func() error {
-			if !au.NeedsRefresh(10 * time.Minute) {
-				return nil
-			}
-			if rerr := rt.Upstream.RefreshToken(au); rerr != nil {
-				return rerr
-			}
-			// refresh token 会轮换，必须落盘；保存失败要可见。
-			return au.SaveAtomic()
-		}); err != nil {
-			log.Printf("catalog token refresh failed platform=%s uid=%s err=%v", rt.Kind, uid, err)
-		}
+	if err := provider.RenewIfNeeded(au, rt.Upstream, 10*time.Minute); err != nil {
+		log.Printf("catalog token refresh failed platform=%s uid=%s err=%v", rt.Kind, uid, err)
 	}
 
 	failures := make([]string, 0, 2)
 
 	if force || (!fresh(sc.ModelsStatus, now, catalogTTL) && !retryBlocked(sc.ModelsStatus, now)) {
 		sc.ModelsStatus.LastAttemptAt = now.Unix()
+		usedToken := au.AccessTokenValue()
 		infos, err := rt.Upstream.FetchModels(au)
-		if err != nil && a.refreshIfSessionDead(rt, au, err) {
+		if err != nil && a.refreshIfSessionDead(rt, au, usedToken, err) {
 			infos, err = rt.Upstream.FetchModels(au)
 		}
 		switch {
@@ -4146,8 +4124,9 @@ func (a *App) refreshCatalogAccount(rt *Runtime, uid string, au *auth.Auth, nick
 
 	if force || (!fresh(sc.PricingStatus, now, catalogTTL) && !retryBlocked(sc.PricingStatus, now)) {
 		sc.PricingStatus.LastAttemptAt = now.Unix()
+		usedToken := au.AccessTokenValue()
 		pricing, err := rt.Upstream.FetchModelPricing(au)
-		if err != nil && a.refreshIfSessionDead(rt, au, err) {
+		if err != nil && a.refreshIfSessionDead(rt, au, usedToken, err) {
 			pricing, err = rt.Upstream.FetchModelPricing(au)
 		}
 		if err != nil {

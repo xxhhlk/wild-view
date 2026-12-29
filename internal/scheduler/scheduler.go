@@ -694,7 +694,8 @@ func (s *Scheduler) checkinOne(uid string) CheckinResult {
 	//     「no refresh token」，看着像上游问题，实际是本地守卫把路挡死了（静默失效、无日志）；
 	//   - 表现为「功能写了却不生效」，是最难查的一类缺陷。
 	// 正确判据：两种凭据都为空，才算真的没有可用凭据。
-	if a.RefreshToken == "" && a.AccessToken == "" {
+	hasRefresh := a.RefreshTokenValue() != ""
+	if !hasRefresh && a.AccessTokenValue() == "" {
 		// 仍标可重试（期间用户重新登录即可恢复），面板会以失败状态显示，不会静默漏领。
 		return s.finishCheckin(uid, CheckinResult{UID: uid, Msg: "no credential", Retryable: true})
 	}
@@ -702,14 +703,16 @@ func (s *Scheduler) checkinOne(uid string) CheckinResult {
 	// 但**只有存在 refresh token 才谈得上「刷新」**：长会话渠道没有可刷的东西，跳过这一步
 	//（其 accessToken 若已过期，由渠道自己的 401 / ErrSessionDead 如实报出，比在这里先报
 	// 一个「refresh 失败」更准确）。
-	if a.RefreshToken != "" && a.NeedsRefresh(2*time.Hour) {
-		if err := s.refreshForCheckin(a, uid); err != nil {
-			// 上游把 no_token/刷新失败归为可重试（窗口内再试一次往往就好了）；
-			// 只有 session dead 才不再重试——那需要人工重新登录。
-			return s.finishCheckin(uid, CheckinResult{UID: uid, Msg: "refresh: " + shortErr(err), Retryable: !isSessionDead(err)})
+	if hasRefresh {
+		if err := provider.RenewIfNeeded(a, s.cfg.Upstream, 2*time.Hour); err != nil {
+			log.Printf("checkin refresh failed platform=%s uid=%s err=%v", name, uid, err)
+			if isSessionDead(err) || errors.Is(err, provider.ErrRefreshSave) || a.NeedsRefresh(2*time.Hour) {
+				return s.finishCheckin(uid, CheckinResult{UID: uid, Msg: "refresh: " + shortErr(err), Retryable: !isSessionDead(err)})
+			}
 		}
 	}
 	r := CheckinResult{UID: uid}
+	usedToken := a.AccessTokenValue()
 	structured, checkinErr := s.dailyCheckin(a, &r)
 	// 签到接口本身就是令牌有效性验证；若返回 session dead，刷新一次后重试整套签到。
 	// 要求渠道返回类型化的 provider.Error（见 qodercn/qodercom 的 sessionDead）。
@@ -719,7 +722,7 @@ func (s *Scheduler) checkinOne(uid string) CheckinResult {
 	sessionDeadSeen := false
 	if checkinErr != nil && isSessionDead(checkinErr) {
 		log.Printf("checkin token invalid platform=%s uid=%s, refreshing and retrying", name, uid)
-		if err := s.refreshForCheckin(a, uid); err != nil {
+		if err := s.refreshForCheckin(a, uid, usedToken); err != nil {
 			sessionDeadSeen = true
 			checkinErr = fmt.Errorf("登录已失效，请重新登录（refresh failed: %v）", err)
 		} else {
@@ -767,12 +770,13 @@ func (s *Scheduler) checkinOne(uid string) CheckinResult {
 	r.checkinDone = r.OK && !r.Retryable
 	// 无论签到成败都查余额（已签到等业务错误下余额刷新仍有效）。
 	// 用 Detail 而非 UserResource：一次请求同时拿到可消耗余额与不可消耗额度小计。
+	usedToken = a.AccessTokenValue()
 	usable, items, rerr := s.cfg.Upstream.UserResourceDetail(a)
 	// 401 再刷一次：DailyCheckin 可能因业务错误（已签到/无活动）提前返回而没走到刷新分支，
 	// 此时本地 token 可能已失效，不重试就会把余额记成 0。
 	if rerr != nil && isSessionDead(rerr) {
 		log.Printf("checkin credits token invalid platform=%s uid=%s, refreshing and retrying", name, uid)
-		if err := s.refreshForCheckin(a, uid); err == nil {
+		if err := s.refreshForCheckin(a, uid, usedToken); err == nil {
 			usable, items, rerr = s.cfg.Upstream.UserResourceDetail(a)
 		}
 	}
@@ -836,7 +840,8 @@ func (s *Scheduler) dailyCheckin(a *auth.Auth, r *CheckinResult) (structured boo
 	// 结构化渠道也可能在回执里给出权威发放额（如 WorkBuddy 的 CheckinReporter 实现，
 	// issue #147）：与 CheckinGranter 同口径记 earn——否则 issue #67 的「发放即消耗」
 	// 差分归零问题会在 reporter 路径上重现（同一渠道两条路径不能不一致）。
-	if report.Status == provider.CheckinClaimed && report.Amount > 0 && s.cfg.Ledger != nil {
+	// Loomy 的两项奖励都反映在签到后读取的积分余额里，另记回执会重复入账。
+	if report.Status == provider.CheckinClaimed && report.Amount > 0 && s.cfg.Ledger != nil && s.name() != provider.Loomy.String() {
 		note := "签到奖励"
 		if s.cfg.ActivitiesOnly {
 			note = "活跃保活奖励"
@@ -872,7 +877,7 @@ func (s *Scheduler) name() string {
 	return "unknown"
 }
 
-func (s *Scheduler) refreshForCheckin(a *auth.Auth, uid string) error {
+func (s *Scheduler) refreshForCheckin(a *auth.Auth, uid, usedToken string) error {
 	name := s.name()
 	log.Printf("refresh start platform=%s uid=%s reason=checkin", name, uid)
 	if s.refreshOverride != nil { // 仅测试注入
@@ -880,6 +885,9 @@ func (s *Scheduler) refreshForCheckin(a *auth.Auth, uid string) error {
 	}
 	// 单飞：签到与请求路径/保活/credit 循环并发，同账号并发刷新会互相作废 refresh_token。
 	if err := provider.RefreshOnce(a, func() error {
+		if a.AccessTokenValue() != usedToken {
+			return nil
+		}
 		if rerr := s.cfg.Upstream.RefreshToken(a); rerr != nil {
 			return rerr
 		}
@@ -892,7 +900,7 @@ func (s *Scheduler) refreshForCheckin(a *auth.Auth, uid string) error {
 		log.Printf("refresh failed platform=%s uid=%s err=%v", name, uid, err)
 		return err
 	}
-	log.Printf("refresh success platform=%s uid=%s expires_at=%d", name, uid, a.ExpiresAt)
+	log.Printf("refresh success platform=%s uid=%s", name, uid)
 	return nil
 }
 
@@ -908,7 +916,7 @@ func (s *Scheduler) RunKeepaliveNow() {
 	log.Printf("refresh batch start platform=%s", name)
 	for _, st := range s.cfg.Pool.List() {
 		a := s.cfg.Pool.AuthByUID(st.UID)
-		if a == nil || a.RefreshToken == "" {
+		if a == nil || a.RefreshTokenValue() == "" {
 			msg := "no refresh token"
 			log.Printf("refresh skip platform=%s uid=%s reason=%s", name, st.UID, msg)
 			s.notifyRefresh(st.UID, false, msg)
@@ -940,7 +948,7 @@ func (s *Scheduler) RunKeepaliveNow() {
 			s.notifyRefresh(st.UID, false, "refresh save: "+saveErr.Error())
 			continue
 		}
-		log.Printf("refresh success platform=%s uid=%s expires_at=%d", name, st.UID, a.ExpiresAt)
+		log.Printf("refresh success platform=%s uid=%s", name, st.UID)
 		s.notifyRefresh(st.UID, true, "ok")
 	}
 	log.Printf("refresh batch done platform=%s", name)

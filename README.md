@@ -44,7 +44,7 @@
 
 | 渠道 | 标识 | 接入方式 | 说明 |
 |------|----------|----------|------|
-| WorkBuddyCN（CodeBuddy） | `workbuddy/*` | 浏览器登录 | WorkBuddy 国内版 |
+| WorkBuddyCN（CodeBuddy） | `workbuddy/*` | 浏览器登录 | 有效期至少 20 天的 JWT 在剩余 10 天内提前续期。临时拒绝时保留凭据，仍有效的令牌可继续查余额 |
 | WorkBuddyAI | `workbuddyai/*` | 浏览器登录 | WorkBuddy 国际版，与国内版完全独立 |
 | TraeWork | `traework/*` | 浏览器登录 | |
 | TraeCode | `traecode/*` | 复用 TraeWork 账号 | Trae 代码版（`function=solo_agent`），与 TraeWork 同一上游、共用账号 |
@@ -53,7 +53,7 @@
 | 千问办公 | `qwenwork/*` | 设备流网页登录／从桌面端导入 | 主按钮走**设备授权**（与桌面端同一条流程：`/device/selectAccounts` → 网关自己发起 OAuth → 轮询 `deviceToken/poll` 取凭据），不依赖本机回调端口，远程面板也能自动完成；次按钮读本机桌面端凭据（Electron safeStorage + Windows DPAPI，仅 Windows） |
 | MonkeyCode | `monkeycode/*` | 从客户端导入 | 平台托管模型 |
 | 小浣熊 | `raccoon/*` | 网页版自动登录（CDP）／从客户端导入 | 两条添加路径：主按钮拉起独立 profile 浏览器登录后经 CDP 捕获凭据（跨平台），次按钮复用本机客户端凭据 |
-| Loomy（讯飞） | `loomy/*` | 从客户端导入 | 导入型渠道：凭据从**本机已登录的官方客户端**读取；上游无 refresh 端点，session 约 14 天，到期需重新导入 |
+| Loomy（讯飞） | `loomy/*` | 短信登录／从客户端导入 | 启用纯签到后，个人账号按工作区返回的业务日领取每日签到积分，宠物打工按达标档位另领。需要安全验证时请在 Loomy 主窗口领取。会话过期后需重新登录或导入 |
 | 智谱清言 | `glm/*` | CDP 自动捕获 | **网页版私有接口**（非开放平台），凭据是浏览器 Cookie 里的 `chatglm_refresh_token`；新账号须在智谱清言 App 登录一次才发放初始额度 |
 | 华为云果办 OfficeAce | `officeace/*` | 自助 OAuth／从客户端导入 | 华为云 AgentArts 模型网关；两条添加路径：主按钮自助 OAuth（华为云授权码 + PKCE + DPoP，跨平台），次按钮读本机 OfficeAce 桌面端凭据（临时 AK/SK 经 DPAPI 解密，仅 Windows）；对话走不过期的网关 Basic 凭据，每日签到的临时凭据约 2 小时有效并自动续期 |
 | MiniMax Code | `minimax/*` | 设备码授权登录 | |

@@ -438,15 +438,7 @@ func main() {
 	// 故**不设 CheckinRetryUntil**（窗口重试是为「活动尚未创建」设计的，本渠道无此语义）。
 	rcSch := scheduler.New(scheduler.Config{Pool: rcPool, Upstream: rcUp, Name: "raccoon",
 		CheckinMinutes: checkinMinutes, FollowGlobalCheckin: true, KeepaliveHours: []int{1, 5, 9, 13, 17, 21}, Ledger: lg})
-	// Loomy：已实现签到（宠物每日打工奖励，POST /api/v1/pet-work/rewards，
-	// 见 internal/loomy/checkin.go）——判据是该账号当日**有效对话轮次**（上游算），
-	// 故未在官方客户端用过该账号时结果是「未达档位」（如实可重试状态）。
-	// 签到时刻用全局配置、**不设 CheckinRetryUntil**：档位在一天里是渐进的，
-	// 窗口内每分钟重试既无意义又违反 §0.1；每个签到时刻单次尝试即可。
-	// KeepaliveHours 仍为显式空切片：**上游无 refresh 端点**（session 14 天，到期需重新登录/导入），
-	// 保活没有可刷的东西（refreshToken 为空，调度器会跳过并只记一条日志）。
-	// 宠物打工按档位发放，一天可领多档（注释见 checkin.go:92「每天最多 3 次」）——
-	// MultiCheckinPerDay 关闭跨时间点去重，让 09:00/21:00 等各签到时刻分别领一档。
+	// Loomy 每日签到由工作区按业务日去重，保留后续时段以领取宠物打工的新档位。
 	lmSch := scheduler.New(scheduler.Config{Pool: lmPool, Upstream: lmUp, Name: "loomy",
 		CheckinMinutes: checkinMinutes, FollowGlobalCheckin: true, KeepaliveHours: []int{}, Ledger: lg,
 		MultiCheckinPerDay: true})
