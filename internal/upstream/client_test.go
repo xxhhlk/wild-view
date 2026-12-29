@@ -40,8 +40,16 @@ func TestClassify(t *testing.T) {
 		{429, `quota exceeded`, ErrSoftRate},
 		{401, `Offline user session not found`, ErrSessionDead},
 		{401, `{"code":12153,"msg":"Offline user session not found"}`, ErrSessionDead},
-		// 401 统一归登录态失效（#134）：上游拒绝我们的凭据 = 需重新登录
-		{401, `{"code":9999,"msg":"bad token"}`, ErrSessionDead},
+		{401, `{"code":12153,"msg":"refresh token failed: invalid_grant: Invalid refresh token"}`, ErrSessionDead},
+		{401, `{"msg":"token revoked"}`, ErrSessionDead},
+		// 裸 401（APISIX 的 401 Authorization Required HTML、无 invalid_token 挑战）
+		// 不是登录态失效：官方客户端对健康 sign-in 的某些路径也会收到裸 401
+		// （magpie 0.2.92 实测）。账号保留、按请求级错误轮换/透传。
+		{401, `<html><head><title>401 Authorization Required</title></head><body>openresty</body></html>`, ErrClient},
+		{401, `{"code":9999,"msg":"bad token"}`, ErrClient},
+		// 12153 单独出现不是终态：它是「本次刷新失败」的通用码，正文里的
+		// invalid_grant / revoked 才是吊销证据（见 renewal_test.go）。
+		{400, `{"code":12153,"msg":"refresh failed"}`, ErrClient},
 		// 图片格式/数据无效：请求内容决定，换号结果不变 → 请求级错误（不罚号不轮转）。
 		// 第一条的 code 也是 11101，必须判成 ErrImageInvalid 而不是 ErrBadParams。
 		{400, `{"code":11101,"msg":"Parse message failed: invalid image_url content at index 2: json: cannot unmarshal string into Go value of type v2.ImageContent"}`, ErrImageInvalid},
@@ -72,6 +80,32 @@ func TestClassify(t *testing.T) {
 		if got := Classify(c.status, c.body); got != c.want {
 			t.Errorf("Classify(%d,%q)=%v want %v", c.status, c.body, got, c.want)
 		}
+	}
+}
+
+// TestClassifyHTTPInvalidTokenChallenge 401 的 invalid_token 判据在响应头里：
+// APISIX 拒绝 token 时即使 body 是 HTML，也带 WWW-Authenticate: ... error="invalid_token"；
+// 没有这个挑战的裸 401 不是登录态失效（magpie 0.2.92 实测）。
+func TestClassifyHTTPInvalidTokenChallenge(t *testing.T) {
+	html := []byte(`<html><head><title>401 Authorization Required</title></head><body>openresty</body></html>`)
+	for _, tc := range []struct {
+		name      string
+		challenge string
+		want      ErrKind
+	}{
+		{"带 invalid_token 挑战", `Bearer realm="copilot", error="invalid_token"`, ErrSessionDead},
+		{"裸 401", "", ErrClient},
+		{"其他挑战", `Bearer realm="copilot"`, ErrClient},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{}}
+			if tc.challenge != "" {
+				resp.Header.Set("WWW-Authenticate", tc.challenge)
+			}
+			if got := classifyHTTP(resp, html); got != tc.want {
+				t.Fatalf("classifyHTTP = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

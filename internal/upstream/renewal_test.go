@@ -127,6 +127,35 @@ func TestWorkBuddyRefreshBackoff(t *testing.T) {
 	}
 }
 
+func TestAgedRefresh(t *testing.T) {
+	now := time.Now()
+	day := 24 * time.Hour
+	cases := []struct {
+		name string
+		iat  time.Time
+		life time.Duration
+		want bool
+	}{
+		{"长寿命满 25 小时", now.Add(-25 * time.Hour), 28 * day, true},
+		{"长寿命未满 23 小时", now.Add(-23 * time.Hour), 28 * day, false},
+		{"短寿命满 25 小时", now.Add(-25 * time.Hour), time.Hour, false},
+	}
+	c := New()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := fmt.Sprintf(`{"iat":%d,"exp":%d}`, tc.iat.Unix(), tc.iat.Add(tc.life).Unix())
+			token := "e30." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
+			a := &auth.Auth{Kind: "workbuddy", AccessToken: token, RefreshToken: "rt"}
+			if got := c.AgedRefresh(a); got != tc.want {
+				t.Fatalf("AgedRefresh = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if c.AgedRefresh(nil) || c.AgedRefresh(&auth.Auth{AccessToken: "opaque", RefreshToken: "rt"}) {
+		t.Fatal("nil / 非 JWT 不应因年龄触发续期")
+	}
+}
+
 func TestWorkBuddyRefreshRequest(t *testing.T) {
 	for _, tc := range []struct{ name, domain, tenant, wantDomain string }{
 		{"个人", "", "", "copilot.tencent.com"},

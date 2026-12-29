@@ -52,8 +52,6 @@ var hardMarkers = []string{
 	"积分不足", "额度不足", "余额不足", "积分用完", "额度用尽", "没有积分",
 }
 
-var sessionDeadMarkers = []string{"Offline user session not found", "12153"}
-
 // Classify 按 HTTP 状态码 + body 判定错误类别。
 // 内容拦截 marker（小写子串匹配）。
 var contentBlockedMarkers = []string{
@@ -87,16 +85,20 @@ func Classify(status int, body string) ErrKind {
 	if status == http.StatusPaymentRequired {
 		return ErrHardCredit
 	}
-	// 401：登录态失效（令牌过期/被吊销）。放在文案标记之前：HTML 形态的 401
-	// Authorization Required（无业务信封）没有可匹配文案，也要归入 SessionDead（#134）。
+	// 401 不是「一律登录失效」：APISIX 对健康 sign-in 的某些路径也回裸 401
+	// （HTML Authorization Required，没有 WWW-Authenticate: invalid_token），
+	// 那是前台/WAF/限流的拒绝，账号仍可续期（magpie 0.2.92 实测）。只有续期
+	// 端点明确说 invalid_grant / revoked / Offline user session not found，
+	// 或正文声明 invalid_token 时，才判 ErrSessionDead。
 	if status == http.StatusUnauthorized {
-		return ErrSessionDead
-	}
-	lower := strings.ToLower(body)
-	for _, m := range sessionDeadMarkers {
-		if strings.Contains(body, m) {
+		if sessionGone(status, body) {
 			return ErrSessionDead
 		}
+		return ErrClient
+	}
+	lower := strings.ToLower(body)
+	if sessionGone(status, body) {
+		return ErrSessionDead
 	}
 	// 429 + 业务码 14018 = 账号积分耗尽（上游把「余额耗尽」也走 429 返回）：
 	// 按硬冷却弃号，等次日签到恢复。必须放在 429 兜底之前。
@@ -202,6 +204,19 @@ type apiEnvelope struct {
 	Data json.RawMessage `json:"data"`
 }
 
+// classifyHTTP 在 Classify 之上补 401 的 WWW-Authenticate 判据：
+// WorkBuddy 的 APISIX 前台拒绝 token 时会带 `error="invalid_token"`，
+// 此时即使 body 是 HTML（没有业务信封）也应判登录态失效；裸 401 则不是。
+// 只看状态码+body 的 Classify 拿不到响应头，故 billing/models 路径统一走这里。
+func classifyHTTP(resp *http.Response, raw []byte) ErrKind {
+	kind := Classify(resp.StatusCode, string(raw))
+	if resp.StatusCode == http.StatusUnauthorized && kind != ErrSessionDead &&
+		strings.Contains(strings.ToLower(resp.Header.Get("Www-Authenticate")), "invalid_token") {
+		return ErrSessionDead
+	}
+	return kind
+}
+
 // Client 上游 HTTP 客户端。Base 字段可覆盖便于测试。
 type Client struct {
 	HTTP *http.Client
@@ -214,6 +229,7 @@ type Client struct {
 	ChatBaseGlobal  string
 	BillingBaseGlob string
 	refreshFailures sync.Map // UID -> refreshFailure
+	renewed         sync.Map // sha256(old refresh token) -> renewedToken（60 秒内复用，避免二次消费）
 }
 
 // New 生产默认值。Transport 加固：禁 h2 + Dial 超时/keepalive + TLS 握手超时 + ResponseHeaderTimeout。
@@ -292,7 +308,7 @@ func (c *Client) doJSONWith(client *http.Client, req *http.Request) (json.RawMes
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 400 {
-		kind := Classify(resp.StatusCode, string(raw))
+		kind := classifyHTTP(resp, raw)
 		return nil, &Error{Kind: kind, Status: resp.StatusCode, Msg: truncate(string(raw), 200)}
 	}
 	var env apiEnvelope
@@ -320,6 +336,21 @@ func (c *Client) RefreshToken(a *auth.Auth) error {
 		err := fmt.Errorf("no refreshToken")
 		log.Printf("workbuddy refresh failed uid=%s err=%v", a.UID, err)
 		return err
+	}
+	key := refreshTokenKey(oldRefresh)
+	if hit, ok := c.renewedToken(key); ok {
+		a.AccessToken = hit.access
+		if hit.refresh != "" {
+			a.RefreshToken = hit.refresh
+		}
+		if hit.domain != "" {
+			a.Domain = hit.domain
+		}
+		if hit.expiresAt > 0 {
+			a.ExpiresAt = hit.expiresAt
+		}
+		log.Printf("workbuddy refresh reused uid=%s age=%s expires_at=%d", a.UID, time.Since(hit.at).Round(time.Second), a.ExpiresAt)
+		return nil
 	}
 	url := c.chatBase(a) + "/v2/plugin/auth/token/refresh"
 	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader("{}"))
@@ -354,6 +385,7 @@ func (c *Client) RefreshToken(a *auth.Auth) error {
 	if tok.ExpiresIn > 0 {
 		a.ExpiresAt = time.Now().Add(time.Duration(tok.ExpiresIn) * time.Second).Unix()
 	}
+	c.rememberRenewed(key, a)
 	log.Printf("workbuddy refresh success uid=%s refresh_rotated=%t expires_at=%d", a.UID, a.RefreshToken != oldRefresh, a.ExpiresAt)
 	return nil
 }
@@ -396,12 +428,7 @@ func (c *Client) FetchModels(a *auth.Auth) ([]ModelInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+a.AccessTokenValue())
-	req.Header.Set("Accept", "application/json")
-	origin := originRefererFor(a)
-	req.Header.Set("Origin", origin)
-	req.Header.Set("Referer", origin+"/")
-	req.Header.Set("User-Agent", clientUA)
+	ModelHeaders(req, a)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, err
@@ -413,7 +440,7 @@ func (c *Client) FetchModels(a *auth.Auth) ([]ModelInfo, error) {
 		// 才能走「refresh + 重试」自愈（不变量 19）。裸错误会让模型列表的
 		// 401 自愈永远不生效——本地 expiresAt 仍在未来而上游已拒绝时，
 		// 费率/模型面板只能一直陈旧（见 R79）。
-		return nil, &Error{Kind: Classify(resp.StatusCode, string(raw)), Status: resp.StatusCode,
+		return nil, &Error{Kind: classifyHTTP(resp, raw), Status: resp.StatusCode,
 			Msg: fmt.Sprintf("models api: %s", truncate(string(raw), 200))}
 	}
 	var env struct {
@@ -672,7 +699,7 @@ func (c *Client) DailyCheckinGrant(a *auth.Auth) (granted int64, err error) {
 	if err != nil {
 		return 0, err
 	}
-	BillingHeaders(req, a)
+	CheckinHeaders(req, a)
 	data, err := c.doJSONBilling(req)
 	if err != nil {
 		log.Printf("workbuddy checkin failed uid=%s err=%v", a.UID, err)
@@ -709,13 +736,7 @@ func (c *Client) FetchModelPricing(a *auth.Auth) ([]provider.ModelPricing, error
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+a.AccessTokenValue())
-	req.Header.Set("Accept", "application/json")
-	origin := originRefererFor(a)
-	req.Header.Set("Origin", origin)
-	req.Header.Set("Referer", origin+"/")
-	req.Header.Set("User-Agent", clientUA)
-	req.Header.Set("X-User-Id", a.UID)
+	ModelHeaders(req, a)
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return nil, err
@@ -724,7 +745,7 @@ func (c *Client) FetchModelPricing(a *auth.Auth) ([]provider.ModelPricing, error
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
 		// 同上：类型化错误，否则 RefreshPricing 里的 refreshIfSessionDead 拿不到分类。
-		return nil, &Error{Kind: Classify(resp.StatusCode, string(raw)), Status: resp.StatusCode,
+		return nil, &Error{Kind: classifyHTTP(resp, raw), Status: resp.StatusCode,
 			Msg: fmt.Sprintf("pricing api: %s", truncate(string(raw), 200))}
 	}
 	var env struct {
