@@ -35,6 +35,7 @@ import (
 	"wild-view/internal/codearts"
 	"wild-view/internal/comate"
 	"wild-view/internal/config"
+	"wild-view/internal/deepai"
 	"wild-view/internal/doubao"
 	"wild-view/internal/gemini"
 	"wild-view/internal/glm"
@@ -255,6 +256,11 @@ func main() {
 	if err != nil {
 		fatal("读取 TeleAgent 账号目录失败：%v", err)
 	}
+	// DeepAI：粘贴型渠道，凭据是不轮换的 API Key（auths/deepai-*.json）。
+	daAuths, err := auth.LoadDeepAIDir(cfg.AuthDir)
+	if err != nil {
+		fatal("读取 DeepAI 账号目录失败：%v", err)
+	}
 	// Gemini（Google Code Assist）：正常多账号渠道，凭据由 loopback OAuth 登录写入 auths/gemini-*.json。
 	gemAuths, err := auth.LoadGeminiDir(cfg.AuthDir)
 	if err != nil {
@@ -368,6 +374,11 @@ func main() {
 	for _, a := range taAuths {
 		taPool.Add(a)
 	}
+	// DeepAI：多账号 Key 池（每枚 Key 一个账号文件；MachineID 决定免费额度身份）。
+	daPool := pool.New(filepath.Join(stateDir, "state-deepai.json"))
+	for _, a := range daAuths {
+		daPool.Add(a)
+	}
 	// ZCode：真多账号池（每个智谱账号一份凭据 + device_mid），不置 SingleAccount。
 	zcdPool := pool.New(filepath.Join(stateDir, "state-zcode.json"))
 	for _, a := range zcdAuths {
@@ -433,6 +444,7 @@ func main() {
 	lxUp := lingxi.New()
 	lxUp.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
 	taUp := teleagent.NewWithTimeout(time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second)
+	daUp := deepai.NewWithTimeout(time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second)
 	glmUp := glm.New()
 	glmUp.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
 
@@ -558,6 +570,9 @@ func main() {
 	// WPS 灵犀：有每日签到（领智点），时刻跟随全局；Cookie 不轮换 ⇒ 保活空切片。
 	lxSch := scheduler.New(scheduler.Config{Pool: lxPool, Upstream: lxUp, Name: "lingxi",
 		CheckinMinutes: checkinMinutes, FollowGlobalCheckin: true, KeepaliveHours: []int{}, Ledger: lg})
+	// DeepAI：签到随额度查询的 beacon 走（不是独立接口）=> 不进签到任务，也不跟随全局时刻。
+	daiSch := scheduler.New(scheduler.Config{Pool: daPool, Upstream: daUp, Name: "deepai",
+		CheckinMinutes: []int{}, KeepaliveHours: []int{}, Ledger: lg})
 	// TeleAgent：有每日登录积分（幂等）；保活按官方节奏每 6 小时（02/08/14/20）refresh 一次。
 	taSch := scheduler.New(scheduler.Config{Pool: taPool, Upstream: taUp, Name: "teleagent",
 		FollowGlobalCheckin: true, CheckinMinutes: checkinMinutes, KeepaliveHours: []int{2, 8, 14, 20}, Ledger: lg})
@@ -568,7 +583,7 @@ func main() {
 	expDays := cfg.ExpiringThresholdDays()
 	for _, s := range []*scheduler.Scheduler{
 		wbSch, trSch, qdSch, wbaSch, qwSch, qcnSch, qcmSch, mcSch,
-		rcSch, lmSch, oaSch, mimSch, lobSch, zcdSch, gemSch, caSch, glmSch, clSch, dbSch, cmSch, lxSch, taSch,
+		rcSch, lmSch, oaSch, mimSch, lobSch, zcdSch, gemSch, caSch, glmSch, clSch, dbSch, cmSch, lxSch, taSch, daiSch,
 	} {
 		s.SetCheckinEnabled(cfg.Features.CheckinEnabled)
 		s.SetExpiringDays(expDays)
@@ -604,6 +619,7 @@ func main() {
 		provider.Comate:    {Kind: provider.Comate, Pool: cmPool, Upstream: cmUp, Scheduler: cmSch, StaticModels: comate.StaticModels()},
 		provider.Lingxi:    {Kind: provider.Lingxi, Pool: lxPool, Upstream: lxUp, Scheduler: lxSch, StaticModels: lingxi.StaticModels()},
 		provider.TeleAgent: {Kind: provider.TeleAgent, Pool: taPool, Upstream: taUp, Scheduler: taSch, StaticModels: teleagent.StaticModels()},
+		provider.DeepAI:    {Kind: provider.DeepAI, Pool: daPool, Upstream: daUp, Scheduler: daiSch, StaticModels: deepai.StaticModels()},
 	}
 
 	appInst, err := app.New(app.Options{
@@ -703,6 +719,8 @@ func main() {
 	go lxSch.Run(sctx)
 	// TeleAgent 的 Run 不可漏：签到与 token 保活两条定时任务。
 	go taSch.Run(sctx)
+	// DeepAI 的签到随额度轮询走，但 Run 仍要起（池状态与积分刷新都靠它）。
+	go daiSch.Run(sctx)
 
 	// 积分自动刷新覆盖全部渠道：
 	// - workbuddyai / qoder 无签到活动，不自动刷就会一直显示旧值或 0；

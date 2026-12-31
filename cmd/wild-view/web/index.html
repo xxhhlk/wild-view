@@ -45,6 +45,7 @@
         <div class="pa-group pa-right">
           <button class="btn primary alt cline" id="btnAddCline" data-add-ch="cline" title="Cline 免费模型池：粘贴 app.cline.bot 的 sk_ API Key，须为多个独立账号各自的 Key">＋ Cline</button>
           <button class="btn primary alt codearts" id="btnAddCodeArts" data-add-ch="codearts" title="CodeArts（华为云）：PKCE 授权登录，支持多账号；免费额度按 UTC+8 自然日重置">＋ CodeArts</button>
+          <button class="btn primary alt deepai" id="btnAddDeepAI" data-add-ch="deepai" title="DeepAI Code：粘贴桌面端 API Key；每日免费额度按机器指纹发放，请一账号一 Key">＋ DeepAI Code</button>
           <button class="btn primary alt gemini" id="btnAddGemini" data-add-ch="gemini" title="Gemini（Google Code Assist）：本机回调授权登录，支持多账号">＋ Gemini</button>
           <button class="btn primary alt lobsterai" id="btnAddLobsterAI" data-add-ch="lobsterai" title="LobsterAI（有道龙虾）：本机回调授权登录，支持多账号">＋ LobsterAI</button>
           <button class="btn primary alt loomy" id="btnAddLoomy" data-add-ch="loomy">＋ Loomy</button>
@@ -252,6 +253,43 @@
     <div class="modal-actions">
       <button class="btn" id="btnClineCancel">取消</button>
       <button class="btn primary" id="btnClineSubmit">添加</button>
+    </div>
+  </div>
+</div>
+
+<!-- DeepAI Code：粘贴桌面端 API Key（查看器不承载浏览器登录/桌面导入） -->
+<div class="overlay hidden" id="deepaiOverlay">
+  <div class="modal modal-wide">
+    <div class="modal-title">添加 DeepAI Code 账号</div>
+    <div class="modal-body settings-body">
+
+      <div class="cfg-section">
+        <div class="cfg-heading">粘贴桌面端 API Key</div>
+        <div class="hint" style="margin-bottom:8px">
+          在 DeepAI Code 桌面端登录后，从它的凭据里取 <code>Api-Key</code> 的值粘到下面。
+          本工具会用一次<b>零费用</b>的目录请求校验（不打对话、不动签到），通过才落盘。
+        </div>
+        <input id="deepaiKeyInput" class="input grow" spellcheck="false" autocomplete="off"
+               placeholder="粘贴 API Key（可直接粘整行 Api-Key: …）"
+               style="width:100%;font-family:ui-monospace,monospace">
+        <div class="hint" style="margin-top:6px">
+          <button class="btn small primary" id="btnDeepAIKeySubmit">验证并添加</button>
+        </div>
+      </div>
+
+      <div class="glm-warn">
+        <div class="glm-warn-title">⚠️ 一个账号一份 Key，且不要共用机器指纹</div>
+        <ol>
+          <li>上游的每日免费额度按<b>账号 + 机器指纹</b>发放：同一个号反复添加不会增加额度，换个号才有意义。</li>
+          <li>本工具给每个账号各生成一枚机器指纹（保存在凭据文件里），<b>不要</b>把同一份凭据文件复制给多个账号。</li>
+          <li>只有 <code>chat/completions</code> 面的模型可用。</li>
+        </ol>
+      </div>
+
+      <div class="hint" id="deepaiErr" style="color:var(--danger)"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="btnDeepAICancel">关闭</button>
     </div>
   </div>
 </div>

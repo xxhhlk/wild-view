@@ -520,6 +520,10 @@ func LoadLingxiDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "ling
 // 凭据是官方桌面端的 X-Token（一枚 token = 一个账号），token 会随 refresh 轮换并落盘。
 func LoadTeleAgentDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "teleagent") }
 
+// LoadDeepAIDir 扫描 DeepAI Code 渠道凭证（deepai-*.json）。
+// 凭据是一枚不轮换的 API Key（存于 AccessToken）；MachineID 决定免费额度身份。
+func LoadDeepAIDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "deepai") }
+
 func loadPrefixed(dir, prefix string) ([]*Auth, error) {
 	files, err := filepath.Glob(filepath.Join(dir, prefix+"-*.json"))
 	if err != nil {

@@ -76,6 +76,8 @@ const (
 	// TeleAgent 中国电信 TeleAI：凭据是官方桌面端的 X-Token（会随 refresh 轮换）；
 	// 有每日登录积分，刷新后必须落盘。
 	TeleAgent Kind = "teleagent"
+	// DeepAI DeepAI Code：凭据是一枚不轮换的 API Key；额度是上游 theos 余额。
+	DeepAI Kind = "deepai"
 )
 
 func (k Kind) String() string { return string(k) }
@@ -90,7 +92,7 @@ func BuiltinKinds() map[string]bool {
 	m := map[string]bool{}
 	for _, k := range []Kind{WorkBuddy, WorkBuddyAI, TraeWork, Qoder, QoderCN, QoderCOM,
 		QwenWork, MonkeyCode, Raccoon, Loomy, TraeCode, GLM, OfficeAce, Minimax, LobsterAI,
-		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI, Cline, Doubao, Comate, Lingxi, TeleAgent} {
+		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI, Cline, Doubao, Comate, Lingxi, TeleAgent, DeepAI} {
 		m[k.String()] = true
 	}
 	for ns := range ModelNamespaces {

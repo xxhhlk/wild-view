@@ -24,6 +24,7 @@ import (
 	"wild-view/internal/cline"
 	"wild-view/internal/comate"
 	"wild-view/internal/config"
+	"wild-view/internal/deepai"
 	"wild-view/internal/doubao"
 	"wild-view/internal/ledger"
 	"wild-view/internal/lingxi"
@@ -405,6 +406,7 @@ var channelOrder = map[provider.Kind]int{
 	provider.Comate:       18,
 	provider.Lingxi:       19,
 	provider.TeleAgent:    20,
+	provider.DeepAI:       21,
 }
 
 // feeChannelOrder 「模型列表和费率」面板的渠道分组顺序。
@@ -474,7 +476,8 @@ func noExplicitCheckin(k provider.Kind) bool {
 	// Qoder 的 DailyCheckin 直接返回「暂无签到活动」（internal/qoder/client.go），
 	// 与面板 NO_EXPLICIT_CHECKIN 必须同口径 —— 否则按钮亮着但点了必失败。
 	return k == provider.WorkBuddyAI || k == provider.GLM || k == provider.QwenWork ||
-		k == provider.ZCode || k == provider.Gemini || k == provider.Qoder || k == provider.Comate
+		k == provider.ZCode || k == provider.Gemini || k == provider.Qoder || k == provider.Comate ||
+		k == provider.DeepAI
 }
 
 func (a *App) noExplicitCheckinKind(k provider.Kind) bool {
@@ -1958,6 +1961,74 @@ func (a *App) saveTeleAgentToken(token, source string) (string, error) {
 	return id.UID, nil
 }
 
+// ---------- DeepAI：粘贴 API Key ----------
+
+// SubmitDeepAIKey 提交用户粘贴的 DeepAI API Key：校验（零 token 消耗）-> 落盘 -> 重载账号池。
+//
+// uid 由 Key 派生（dai- + sha256 前 16 位）；同一枚 Key 重贴只更新自己那条。
+func (a *App) SubmitDeepAIKey(apiKey string) (string, string, error) {
+	key := deepai.NormalizeKey(apiKey)
+	if key == "" {
+		return "", "", errors.New("API Key 不能为空")
+	}
+	client := deepai.New()
+	if rt := a.runtime(provider.DeepAI); rt != nil {
+		if c, ok := rt.Upstream.(*deepai.Client); ok && c != nil {
+			client = c
+		}
+	}
+	uid, err := client.ValidateKey(context.Background(), key)
+	if err != nil {
+		return "", "", err
+	}
+
+	existing, _ := auth.LoadDeepAIDir(a.cfg.AuthDir)
+	var prevNick, prevMachine string
+	extra := map[string]string{}
+	warn := ""
+	for _, e := range existing {
+		if e.UID == uid {
+			prevNick, prevMachine = e.Nickname, e.MachineID
+			for k, v := range e.Extra {
+				extra[k] = v
+			}
+			if e.AccessTokenValue() == key {
+				warn = "这枚 API Key 与已添加的账号 " + e.UID + " 相同（免费额度按账号/机器发放），" +
+					"重复添加不会增加可用额度。请改用另一个 DeepAI 账号。"
+			}
+		}
+	}
+
+	_ = os.MkdirAll(a.cfg.AuthDir, 0o755)
+	nick := strings.TrimSpace(prevNick)
+	if nick == "" {
+		nick = "DeepAI " + uid[len(uid)-4:]
+	}
+	machine := prevMachine
+	if machine == "" {
+		machine = deepai.NewUUID()
+	}
+	ca := &auth.Auth{
+		Kind:        provider.DeepAI.String(),
+		UID:         uid,
+		Nickname:    nick,
+		AccessToken: key,
+		// Key 无过期概念：ExpiresAt 必须远期，0 会让 NeedsRefresh 恒真
+		ExpiresAt: deepai.FarFutureExpiry(),
+		MachineID: machine,
+		Extra:     extra,
+		FilePath:  filepath.Join(a.cfg.AuthDir, "deepai-"+uid+".json"),
+	}
+	if err := ca.SaveAtomic(); err != nil {
+		return "", "", fmt.Errorf("保存 DeepAI 凭据失败：%w", err)
+	}
+	// 日志零 token：只打 uid，绝不打 Key。
+	log.Printf("deepai 账号已保存（uid=%s 同账号告警=%v）", uid, warn != "")
+	a.reloadAccounts()
+	a.afterAccountAdded(provider.DeepAI)
+	return uid, warn, nil
+}
+
 // ---------- 豆包：扫码登录 ----------
 
 // StartDoubaoQRLogin 发起豆包扫码登录：服务端向 passport 申请二维码，面板用 <img>
@@ -2506,6 +2577,14 @@ func (a *App) reloadAccounts() {
 		auths, err := auth.LoadTeleAgentDir(a.cfg.AuthDir)
 		if err != nil {
 			log.Printf("reload teleagent accounts: %v", err)
+		} else {
+			rt.Pool.SyncToDir(auths)
+		}
+	}
+	if rt := a.runtime(provider.DeepAI); rt != nil && rt.Pool != nil {
+		auths, err := auth.LoadDeepAIDir(a.cfg.AuthDir)
+		if err != nil {
+			log.Printf("reload deepai accounts: %v", err)
 		} else {
 			rt.Pool.SyncToDir(auths)
 		}
@@ -3801,6 +3880,22 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 			return
 		}
 		uid, warn, err := a.SubmitLingxiSID(req.SID)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid, "warn": warn})
+	})
+	// DeepAI：粘贴 API Key（Key 不轮换，无 refresh）。
+	mux.HandleFunc("POST /api/login/deepai_key", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			APIKey string `json:"api_key"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			apiError(w, http.StatusBadRequest, "请求体解析失败")
+			return
+		}
+		uid, warn, err := a.SubmitDeepAIKey(req.APIKey)
 		if err != nil {
 			apiError(w, http.StatusBadRequest, err.Error())
 			return
