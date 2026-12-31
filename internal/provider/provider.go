@@ -61,6 +61,9 @@ const (
 	// ModelScopeAI 魔搭国际站（api-inference.modelscope.ai）：同协议、独立服务，
 	// token 不通用，故拆两个 kind 两个账号池、互不兜底。
 	ModelScopeAI Kind = "modelscopeai"
+	// Cline 免费模型池：凭据是官方 API Key（sk_…），无过期、无签到；
+	// 上游无余额端点，额度面板显示「不适用」。
+	Cline Kind = "cline"
 )
 
 func (k Kind) String() string { return string(k) }
@@ -75,7 +78,7 @@ func BuiltinKinds() map[string]bool {
 	m := map[string]bool{}
 	for _, k := range []Kind{WorkBuddy, WorkBuddyAI, TraeWork, Qoder, QoderCN, QoderCOM,
 		QwenWork, MonkeyCode, Raccoon, Loomy, TraeCode, GLM, OfficeAce, Minimax, LobsterAI,
-		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI} {
+		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI, Cline} {
 		m[k.String()] = true
 	}
 	for ns := range ModelNamespaces {

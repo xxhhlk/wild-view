@@ -438,8 +438,8 @@ function renderTopbar() {
 }
 
 // 渠道显示名与 CSS 短类名（后端 group / 费率 channel 均为 provider.Kind）。
-const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", raccoon: "商汤小浣熊", loomy: "Loomy", monkeycode: "MonkeyCode", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", officeace: "OfficeAce", modelscope: "ModelScope", modelscopeai: "ModelScopeAI" };
-const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", raccoon: "raccoon", loomy: "loomy", monkeycode: "monkeycode", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", officeace: "officeace", modelscope: "modelscope", modelscopeai: "modelscopeai" };
+const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", raccoon: "商汤小浣熊", loomy: "Loomy", monkeycode: "MonkeyCode", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", officeace: "OfficeAce", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", cline: "Cline" };
+const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", raccoon: "raccoon", loomy: "loomy", monkeycode: "monkeycode", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", officeace: "officeace", modelscope: "modelscope", modelscopeai: "modelscopeai", cline: "cline" };
 const chLabel = (k) => CH_LABEL[k] || "WorkBuddy";
 const chClass = (k) => CH_CLASS[k] || "wb";
 // chNameOf 数据驱动的渠道名（用量面板 / 流水 / 图表）：命中显示名则用显示名，
@@ -1609,6 +1609,26 @@ function bindLoomyDialog() {
 }
 
 // ---------- ModelScope 添加（粘贴 ms- Access Token） ----------
+// submitClineKey 提交粘贴的 Cline API Key：后端验证（/api-keys，零 token）→ 落盘 → 重载池。
+async function submitClineKey() {
+  const key = ($("clineKeyInput").value || "").trim();
+  if (!key) {
+    $("clineErr").textContent = "请先粘贴 API Key";
+    return;
+  }
+  $("clineErr").textContent = "";
+  $("clineWarn").textContent = "";
+  try {
+    const r = await api("/api/login/cline_key", { key });
+    $("clineOverlay").classList.add("hidden");
+    $("clineKeyInput").value = "";
+    if (r && r.warn) alert(r.warn);
+    await refreshAll();
+  } catch (e) {
+    $("clineErr").textContent = String(e && e.message ? e.message : e);
+  }
+}
+
 function openModelScopeImport(international) {
   $("msErr").textContent = "";
   $("msTokenInput").value = "";
@@ -1992,6 +2012,15 @@ function bind() {
   $("btnAddCodeArts").onclick = () => promptLogin("codearts");
   $("btnAddModelScope").onclick = () => openModelScopeImport(false);
   $("btnAddModelScopeAI").onclick = () => openModelScopeImport(true);
+  $("btnAddCline").onclick = () => {
+    $("clineKeyInput").value = "";
+    $("clineErr").textContent = "";
+    $("clineWarn").textContent = "";
+    $("clineOverlay").classList.remove("hidden");
+    setTimeout(() => $("clineKeyInput").focus(), 30);
+  };
+  $("btnClineCancel").onclick = () => $("clineOverlay").classList.add("hidden");
+  $("btnClineSubmit").onclick = submitClineKey;
   $("btnMSSubmit").onclick = submitModelScopeToken;
   $("btnMSCancel").onclick = () => $("msOverlay").classList.add("hidden");
   $("btnAddGLM").onclick = () => startGLMLogin();

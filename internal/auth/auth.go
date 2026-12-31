@@ -500,6 +500,9 @@ func LoadOfficeAceDir(dir string) ([]*Auth, error) {
 
 // loadPrefixed 按前缀扫描并解析凭证（供无登录编排的「导入型」渠道复用）。
 // 单个文件损坏时跳过而不整体失败——与既有 Load*Dir 的容错口径一致。
+// LoadClineDir 扫描 Cline API Key 凭据（cline-*.json）。
+func LoadClineDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "cline") }
+
 func loadPrefixed(dir, prefix string) ([]*Auth, error) {
 	files, err := filepath.Glob(filepath.Join(dir, prefix+"-*.json"))
 	if err != nil {

@@ -43,6 +43,7 @@
              grid-column/grid-row（窄屏会无法重排，顺序也会与汇总条/费率页打架）。
              data-add-ch 是「按渠道隐藏按钮」的唯一判据，必须与 provider.Kind 一致。 -->
         <div class="pa-group pa-right">
+          <button class="btn primary alt cline" id="btnAddCline" data-add-ch="cline" title="Cline 免费模型池：粘贴 app.cline.bot 的 sk_ API Key，须为多个独立账号各自的 Key">＋ Cline</button>
           <button class="btn primary alt codearts" id="btnAddCodeArts" data-add-ch="codearts" title="CodeArts（华为云）：PKCE 授权登录，支持多账号；免费额度按 UTC+8 自然日重置">＋ CodeArts</button>
           <button class="btn primary alt gemini" id="btnAddGemini" data-add-ch="gemini" title="Gemini（Google Code Assist）：本机回调授权登录，支持多账号">＋ Gemini</button>
           <button class="btn primary alt lobsterai" id="btnAddLobsterAI" data-add-ch="lobsterai" title="LobsterAI（有道龙虾）：本机回调授权登录，支持多账号">＋ LobsterAI</button>
@@ -213,6 +214,40 @@
         <button class="btn small primary" id="btnLoomySubmit">登录</button>
         <button class="btn small danger" id="btnLoomyCancel">取消</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- Cline：粘贴官方 API Key（sk_…；无浏览器登录编排，验证只调 /api-keys，零 token 消耗） -->
+<div class="overlay hidden" id="clineOverlay">
+  <div class="modal">
+    <div class="modal-title">添加 Cline 账号</div>
+    <div class="modal-body settings-body">
+      <div class="cfg-section">
+        <div class="cfg-heading">申请办法</div>
+        <ol class="glm-steps">
+          <li>打开 <a href="https://app.cline.bot/" target="_blank" rel="noopener noreferrer">app.cline.bot</a> 并注册账号。</li>
+          <li>进入 <code>Account / API Keys</code> → <code>Create API Key</code>。</li>
+          <li>Key（<code>sk_</code> + 64 位十六进制）<b>只在创建时显示一次</b>，立即粘贴到下面。</li>
+        </ol>
+        <input id="clineKeyInput" class="input grow" spellcheck="false" autocomplete="off"
+               placeholder="粘贴 API Key（sk_…）" style="width:100%;font-family:ui-monospace,monospace">
+      </div>
+      <div class="glm-warn">
+        <div class="glm-warn-title">⚠️ 必须使用多个独立账号各自的 Key</div>
+        <ol>
+          <li>官方免费额度<b>按 Cline 账号计</b>（权益字段 <code>…UsageCostUSDPerUser</code>）。</li>
+          <li>同一账号下多把 Key <b>共享同一份额度</b>，不会增加可用额度；本工具会在添加时提示。</li>
+          <li>想扩额度请注册多个独立 Cline 账号，各建一把 Key 逐个添加。</li>
+        </ol>
+      </div>
+      <div class="hint">本渠道只查看<b>免费模型</b>；上游无余额端点，积分显示「不适用」。Key 不过期、不轮换。</div>
+      <div class="hint" id="clineWarn" style="color:var(--warn)"></div>
+      <div class="hint" id="clineErr" style="color:var(--danger)"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="btnClineCancel">取消</button>
+      <button class="btn primary" id="btnClineSubmit">添加</button>
     </div>
   </div>
 </div>

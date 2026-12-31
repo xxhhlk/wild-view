@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"wild-view/internal/auth"
+	"wild-view/internal/cline"
 	"wild-view/internal/config"
 	"wild-view/internal/ledger"
 	"wild-view/internal/login"
@@ -390,6 +391,7 @@ var channelOrder = map[provider.Kind]int{
 	provider.CodeArts:     13,
 	provider.ModelScope:   14,
 	provider.ModelScopeAI: 15,
+	provider.Cline:        16,
 }
 
 // feeChannelOrder 「模型列表和费率」面板的渠道分组顺序。
@@ -435,7 +437,7 @@ func sortChannelsByOrder[T any](items []T, kindOf func(T) provider.Kind) {
 // 注意：**ZCode 不走这里**（尽管它的额度也不是积分）——它有真实的 token 桶要展示，
 // 走 creditsUnit="token" 的「Token 计数」面板，而不是「不适用」（见 creditsUnit）。
 func (a *App) creditsNAKind(group string) bool {
-	return group == "kilo" || group == "oczen" // 已移除渠道的历史数据
+	return group == "kilo" || group == "oczen" || group == "cline" // 已移除渠道 / 上游确无余额端点
 }
 
 // creditsUnit 该渠道「额度」的计量单位：空串 = 积分（credits，默认），`"token"` = Token 计数。
@@ -1645,6 +1647,62 @@ func (a *App) SubmitModelscopeToken(token, region string) (string, error) {
 	return uid, nil
 }
 
+// SubmitClineKey 提交用户粘贴的 Cline 官方 API Key（sk_…）：验证 → 落盘 → 重载账号池。
+//
+// 验证只调 GET /api/v1/api-keys（零 token 消耗、零副作用），uid 取该端点里
+// key_prefix 与本 Key 相符那条的 apk- id。官方配额键名是 …UsageCostUSDPerUser，
+// 即上限按 Cline **账号**计 ⇒ 同一账号的多把 Key 共享额度，返回值里的 warn 用于提示。
+func (a *App) SubmitClineKey(apiKey string) (string, string, error) {
+	res, err := cline.ValidateKey(strings.TrimSpace(apiKey))
+	if err != nil {
+		return "", "", err
+	}
+	warn := ""
+	if existing, lerr := auth.LoadClineDir(a.cfg.AuthDir); lerr == nil {
+		family := append([]string{res.KeyPrefix}, res.SiblingKeys...)
+		for _, e := range existing {
+			p := e.AccessTokenValue()
+			if len(p) > cline.KeyPrefixLen {
+				p = p[:cline.KeyPrefixLen]
+			}
+			if p == "" {
+				continue
+			}
+			for _, kp := range family {
+				if kp == p {
+					warn = fmt.Sprintf("这把 Key 与已添加的账号 %s 同属一个 Cline 账号，共享同一份额度"+
+						"（官方按账号计），不会增加可用额度。请注册独立 Cline 账号并各自建 Key。", e.UID)
+					break
+				}
+			}
+			if warn != "" {
+				break
+			}
+		}
+	}
+	name := res.AccountName
+	if name == "" {
+		name = "API Key " + res.KeyPrefix
+	}
+	_ = os.MkdirAll(a.cfg.AuthDir, 0o755)
+	ca := &auth.Auth{
+		Kind:        "cline",
+		UID:         res.UID,
+		Nickname:    name,
+		AccessToken: strings.TrimSpace(apiKey),
+		// Key 不过期：ExpiresAt 必须远期，0 会让 NeedsRefresh 恒真
+		ExpiresAt: cline.FarFutureExpiry(),
+		FilePath:  filepath.Join(a.cfg.AuthDir, "cline-"+res.UID+".json"),
+	}
+	if err := ca.SaveAtomic(); err != nil {
+		return "", "", fmt.Errorf("保存 Cline 凭据失败：%w", err)
+	}
+	log.Printf("cline 账号已添加（粘贴 Key）uid=%s name=%s 同账号告警=%v", res.UID, name, warn != "")
+	a.reloadAccounts()
+	a.afterAccountAdded(provider.Cline)
+	return res.UID, warn, nil
+}
+
 // StartGLMAutoLogin 发起智谱清言自动登录：拉起独立 profile 的浏览器，
 // 用户在真实浏览器里登录，后台经 CDP 自动捕获 Cookie。
 //
@@ -2015,6 +2073,14 @@ func (a *App) reloadAccounts() {
 	// OfficeAce：华为云果办，凭据由面板「浏览器登录」或「从客户端导入」写入 auths/。
 	// 两条添加路径（OAuth onDone / importOfficeAce）都依赖本分支把新账号同步进池，
 	// 缺了它账号要等 daemon 重启才出现（R34/R41 家族的「声明了却没接线」）。
+	if rt := a.runtime(provider.Cline); rt != nil && rt.Pool != nil {
+		auths, err := auth.LoadClineDir(a.cfg.AuthDir)
+		if err != nil {
+			log.Printf("reload cline accounts: %v", err)
+		} else {
+			rt.Pool.SyncToDir(auths)
+		}
+	}
 	if rt := a.runtime(provider.OfficeAce); rt != nil && rt.Pool != nil {
 		auths, err := auth.LoadOfficeAceDir(a.cfg.AuthDir)
 		if err != nil {
@@ -3263,6 +3329,22 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid})
+	})
+	// Cline：粘贴官方 API Key 添加账号（sk_ 前缀，见 cline.ValidateKey）。
+	mux.HandleFunc("POST /api/login/cline_key", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Key string `json:"key"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			apiError(w, http.StatusBadRequest, "请求体解析失败")
+			return
+		}
+		uid, warn, err := a.SubmitClineKey(req.Key)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid, "warn": warn})
 	})
 	// 小浣熊新手任务（首次电脑端/手机端登录奖励，各 3000 分）。
 	mux.HandleFunc("GET /api/raccoon/onboarding", func(w http.ResponseWriter, r *http.Request) {
