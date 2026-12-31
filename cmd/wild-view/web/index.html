@@ -36,26 +36,31 @@
     <div class="mtab-body" id="mtabAccounts">
     <div class="panel-head">
       <div class="panel-actions-wrap">
-        <!-- 渠道添加 grid：占满整行（账号页级动作已移到下方 fn-bar） -->
+        <!-- 渠道添加六列 grid：占满整行；摆位全归 CSS（.pa-right），DOM 顺序即视觉顺序。
+             排序规则（与 wild-work 的 provider.ChannelDisplayOrder 同源）：内建渠道按
+             **显示名的 UTF-8 字节序**升序——ASCII 名在前，中文显示名（千问办公 / 商汤小浣熊 /
+             智谱清言）码位高自然垫底。新增渠道按显示名插到对应位置，不要写内联
+             grid-column/grid-row（窄屏会无法重排，顺序也会与汇总条/费率页打架）。
+             data-add-ch 是「按渠道隐藏按钮」的唯一判据，必须与 provider.Kind 一致。 -->
         <div class="pa-group pa-right">
-          <button class="btn primary" id="btnAddWB" style="grid-column:1;grid-row:1">＋ WorkBuddyCN</button>
-          <button class="btn primary alt qodercn" id="btnAddQoderCN" style="grid-column:2;grid-row:1">＋ QoderCN</button>
-          <button class="btn primary alt" id="btnAddTrae" style="grid-column:3;grid-row:1">＋ TraeWork</button>
-          <button class="btn primary alt glm" id="btnAddGLM" style="grid-column:4;grid-row:1" title="体验渠道：仅文本对话，不支持工具调用/多模态">＋ 智谱清言</button>
-          <button class="btn primary alt wbai" id="btnAddWBAI" style="grid-column:1;grid-row:2">＋ WorkBuddyAI</button>
-          <button class="btn primary alt qodercom" id="btnAddQoderCOM" style="grid-column:2;grid-row:2">＋ QoderCOM</button>
-          <button class="btn primary alt qwenwork" id="btnAddQwen" style="grid-column:3;grid-row:2">＋ 千问办公</button>
-          <button class="btn primary alt raccoon" id="btnAddRaccoon" style="grid-column:1;grid-row:3">＋ 商汤小浣熊</button>
-          <button class="btn primary alt loomy" id="btnAddLoomy" style="grid-column:2;grid-row:3">＋ Loomy</button>
-          <button class="btn primary alt monkeycode" id="btnAddMonkeyCode" style="grid-column:3;grid-row:3">＋ MonkeyCode</button>
-          <button class="btn primary alt officeace" id="btnAddOfficeAce" style="grid-column:1;grid-row:4" title="华为云果办：从本机 OfficeAce 客户端导入或自助 OAuth 登录">＋ OfficeAce</button>
-          <button class="btn primary alt minimax" id="btnAddMiniMax" style="grid-column:2;grid-row:4" title="MiniMax Code（中国版）：设备码授权登录，支持多账号">＋ MiniMax</button>
-          <button class="btn primary alt lobsterai" id="btnAddLobsterAI" style="grid-column:3;grid-row:4" title="LobsterAI（有道龙虾）：本机回调授权登录，支持多账号">＋ LobsterAI</button>
-          <button class="btn primary alt zcode" id="btnAddZCode" style="grid-column:4;grid-row:4" title="ZCode（智谱）：设备授权登录；积分领取依赖网页验证码，本工具不自动领取">＋ ZCode</button>
-          <button class="btn primary alt gemini" id="btnAddGemini" style="grid-column:1;grid-row:5" title="Gemini（Google Code Assist）：本机回调授权登录，支持多账号">＋ Gemini</button>
-          <button class="btn primary alt codearts" id="btnAddCodeArts" style="grid-column:2;grid-row:5" title="CodeArts（华为云）：PKCE 授权登录，支持多账号；免费额度按 UTC+8 自然日重置">＋ CodeArts</button>
-          <button class="btn primary alt modelscope" id="btnAddModelScope" style="grid-column:3;grid-row:5" title="ModelScope 魔搭国内站：粘贴 ms- Access Token，额度为魔粒，有每日领取">＋ ModelScope</button>
-          <button class="btn primary alt modelscopeai" id="btnAddModelScopeAI" style="grid-column:4;grid-row:5" title="ModelScope 国际站：与国内站 token 不通用，需独立 token">＋ ModelScopeAI</button>
+          <button class="btn primary alt codearts" id="btnAddCodeArts" data-add-ch="codearts" title="CodeArts（华为云）：PKCE 授权登录，支持多账号；免费额度按 UTC+8 自然日重置">＋ CodeArts</button>
+          <button class="btn primary alt gemini" id="btnAddGemini" data-add-ch="gemini" title="Gemini（Google Code Assist）：本机回调授权登录，支持多账号">＋ Gemini</button>
+          <button class="btn primary alt lobsterai" id="btnAddLobsterAI" data-add-ch="lobsterai" title="LobsterAI（有道龙虾）：本机回调授权登录，支持多账号">＋ LobsterAI</button>
+          <button class="btn primary alt loomy" id="btnAddLoomy" data-add-ch="loomy">＋ Loomy</button>
+          <button class="btn primary alt minimax" id="btnAddMiniMax" data-add-ch="minimax" title="MiniMax Code（中国版）：设备码授权登录，支持多账号">＋ MiniMax</button>
+          <button class="btn primary alt modelscope" id="btnAddModelScope" data-add-ch="modelscope" title="ModelScope 魔搭国内站：粘贴 ms- Access Token，额度为魔粒，有每日领取">＋ ModelScope</button>
+          <button class="btn primary alt modelscopeai" id="btnAddModelScopeAI" data-add-ch="modelscopeai" title="ModelScope 国际站：与国内站 token 不通用，需独立 token">＋ ModelScopeAI</button>
+          <button class="btn primary alt monkeycode" id="btnAddMonkeyCode" data-add-ch="monkeycode">＋ MonkeyCode</button>
+          <button class="btn primary alt officeace" id="btnAddOfficeAce" data-add-ch="officeace" title="华为云果办：从本机 OfficeAce 客户端导入或自助 OAuth 登录">＋ OfficeAce</button>
+          <button class="btn primary alt qodercn" id="btnAddQoderCN" data-add-ch="qodercn">＋ QoderCN</button>
+          <button class="btn primary alt qodercom" id="btnAddQoderCOM" data-add-ch="qodercom">＋ QoderCOM</button>
+          <button class="btn primary alt" id="btnAddTrae" data-add-ch="traework">＋ TraeWork</button>
+          <button class="btn primary alt wbai" id="btnAddWBAI" data-add-ch="workbuddyai">＋ WorkBuddyAI</button>
+          <button class="btn primary" id="btnAddWB" data-add-ch="workbuddy">＋ WorkBuddyCN</button>
+          <button class="btn primary alt zcode" id="btnAddZCode" data-add-ch="zcode" title="ZCode（智谱）：设备授权登录；积分领取依赖网页验证码，本工具不自动领取">＋ ZCode</button>
+          <button class="btn primary alt qwenwork" id="btnAddQwen" data-add-ch="qwenwork">＋ 千问办公</button>
+          <button class="btn primary alt raccoon" id="btnAddRaccoon" data-add-ch="raccoon">＋ 商汤小浣熊</button>
+          <button class="btn primary alt glm" id="btnAddGLM" data-add-ch="glm" title="体验渠道：仅文本对话，不支持工具调用/多模态">＋ 智谱清言</button>
         </div>
       </div>
     </div>
