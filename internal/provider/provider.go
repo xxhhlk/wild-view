@@ -78,6 +78,9 @@ const (
 	TeleAgent Kind = "teleagent"
 	// DeepAI DeepAI Code：凭据是一枚不轮换的 API Key；额度是上游 theos 余额。
 	DeepAI Kind = "deepai"
+	// ChatGPT 网页逆向通道：凭据是整组网页会话（Cookie 族 + Authorization 头两段），
+	// access token 到期由本工具续期并落盘；上游无积分端点（额度按窗口限速展示）。
+	ChatGPT Kind = "chatgpt"
 )
 
 func (k Kind) String() string { return string(k) }
@@ -92,7 +95,7 @@ func BuiltinKinds() map[string]bool {
 	m := map[string]bool{}
 	for _, k := range []Kind{WorkBuddy, WorkBuddyAI, TraeWork, Qoder, QoderCN, QoderCOM,
 		QwenWork, MonkeyCode, Raccoon, Loomy, TraeCode, GLM, OfficeAce, Minimax, LobsterAI,
-		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI, Cline, Doubao, Comate, Lingxi, TeleAgent, DeepAI} {
+		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI, Cline, Doubao, Comate, Lingxi, TeleAgent, DeepAI, ChatGPT} {
 		m[k.String()] = true
 	}
 	for ns := range ModelNamespaces {

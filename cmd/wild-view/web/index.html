@@ -43,6 +43,7 @@
              grid-column/grid-row（窄屏会无法重排，顺序也会与汇总条/费率页打架）。
              data-add-ch 是「按渠道隐藏按钮」的唯一判据，必须与 provider.Kind 一致。 -->
         <div class="pa-group pa-right">
+          <button class="btn primary alt chatgpt" id="btnAddChatGPT" data-add-ch="chatgpt" title="ChatGPT Web：粘贴 chatgpt.com 的 Cookie 头与 Authorization 头（两段缺一不可）；必须能连通 chatgpt.com（需代理）">＋ ChatGPT Web</button>
           <button class="btn primary alt cline" id="btnAddCline" data-add-ch="cline" title="Cline 免费模型池：粘贴 app.cline.bot 的 sk_ API Key，须为多个独立账号各自的 Key">＋ Cline</button>
           <button class="btn primary alt codearts" id="btnAddCodeArts" data-add-ch="codearts" title="CodeArts（华为云）：PKCE 授权登录，支持多账号；免费额度按 UTC+8 自然日重置">＋ CodeArts</button>
           <button class="btn primary alt deepai" id="btnAddDeepAI" data-add-ch="deepai" title="DeepAI Code：粘贴桌面端 API Key；每日免费额度按机器指纹发放，请一账号一 Key">＋ DeepAI Code</button>
@@ -219,6 +220,49 @@
         <button class="btn small primary" id="btnLoomySubmit">登录</button>
         <button class="btn small danger" id="btnLoomyCancel">取消</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- ChatGPT Web（网页逆向通道）：粘贴**两段**凭据 —— Cookie 头 + Authorization 头。
+     两段缺一不可：只贴其中一段会得到「校验也过、每次请求都 403」的账号。 -->
+<div class="overlay hidden" id="chatgptOverlay">
+  <div class="modal modal-wide">
+    <div class="modal-title">添加 ChatGPT Web 账号</div>
+    <div class="modal-body settings-body">
+
+      <div class="cfg-section">
+        <div class="cfg-heading">从浏览器复制两段凭据</div>
+        <ol class="glm-steps">
+          <li>用浏览器打开 <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">chatgpt.com</a> 并确认<b>已登录</b>。</li>
+          <li>按 F12 打开 DevTools → Network 面板 → 随便发一句话 → 点任意一条 <code>chatgpt.com</code> 请求。</li>
+          <li>在 <b>Request Headers</b> 里复制 <code>Cookie</code> 的整段值，粘到下面第一格。</li>
+          <li>再复制 <code>Authorization</code> 的整段值（形如 <code>Bearer eyJ…</code>），粘到第二格。</li>
+        </ol>
+        <input id="cgptCookieInput" class="input grow" spellcheck="false" autocomplete="off"
+               placeholder="粘贴 Cookie 头（整段，形如 __Secure-next-auth.session-token=…; …）"
+               style="width:100%;font-family:ui-monospace,monospace;margin-bottom:8px">
+        <input id="cgptAuthInput" class="input grow" spellcheck="false" autocomplete="off"
+               placeholder="粘贴 Authorization 头（Bearer eyJ…）"
+               style="width:100%;font-family:ui-monospace,monospace">
+        <div class="hint" style="margin-top:6px">
+          <button class="btn small primary" id="btnCgptSubmit">验证并添加</button>
+        </div>
+      </div>
+
+      <div class="glm-warn">
+        <div class="glm-warn-title">⚠️ 使用前必读</div>
+        <ol>
+          <li>本渠道必须能连通 <code>chatgpt.com</code>：境内需经代理（<code>HTTP(S)_PROXY</code>），否则校验失败。</li>
+          <li>凭据是<b>整组网页会话</b>：Cookie 与 Authorization 必须来自<b>同一个已登录会话</b>。</li>
+          <li>网页套餐没有余额查询接口，积分显示「不适用」；免费额度以窗口限速形式存在。</li>
+        </ol>
+      </div>
+
+      <div class="hint" id="cgptErr" style="color:var(--danger)"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="btnCgptCancel">关闭</button>
     </div>
   </div>
 </div>

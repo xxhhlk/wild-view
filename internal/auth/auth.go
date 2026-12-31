@@ -39,6 +39,10 @@ type Auth struct {
 	// 由导入器从客户端 cookie 文件取得；**无法由本工具刷新**（无登录流程），
 	// 过期后需重新导入。其它渠道不用该字段。
 	ConsoleCookie string
+	// Cookies 是整组网页会话 Cookie（chatgpt 渠道一等凭据：accessToken 之外的
+	// `__Secure-next-auth.session-token.0/.1` 等）。只增字段，向后兼容：
+	// 旧 auth 文件读出为 nil；chatgpt 的 ww3 凭据文件把同名 cookie 映射写在 auth 段。
+	Cookies map[string]string `json:"cookies,omitempty"`
 	// BaizhiCookie 是**上游身份凭据**：长亭百智云（baizhi.cloud）的会话 Cookie
 	// `baizhi_session=…`。MonkeyCode 的控制台会话就是由它经 OAuth 派生出来的
 	// （`/api/v1/oauth/authorize` → 回调换 `monkeycode_ai_session`），
@@ -145,6 +149,8 @@ func Parse(raw []byte) (*Auth, error) {
 				ConsoleCookie string `json:"consoleCookie"`
 				// baizhiCookie 同上：百智云会话 Cookie（控制台会话的上游来源）
 				BaizhiCookie string `json:"baizhiCookie"`
+				// cookies 是整组网页会话 Cookie（仅 chatgpt 渠道用；其余渠道空）
+				Cookies map[string]string `json:"cookies"`
 				// extra 渠道扩展凭据袋（officeace 等；其余渠道空）
 				Extra map[string]string `json:"extra"`
 			} `json:"auth"`
@@ -173,6 +179,7 @@ func Parse(raw []byte) (*Auth, error) {
 			ConsoleCookie: n.Auth.ConsoleCookie,
 			// BaizhiCookie 同上（控制台会话的上游来源）
 			BaizhiCookie: n.Auth.BaizhiCookie,
+			Cookies:      n.Auth.Cookies,
 			Extra:        n.Auth.Extra,
 			UID:          n.Account.UID,
 			EnterpriseID: n.Account.EnterpriseID,
@@ -195,6 +202,8 @@ func Parse(raw []byte) (*Auth, error) {
 			ConsoleCookie string `json:"consoleCookie"`
 			// baizhiCookie 同上：百智云会话 Cookie（控制台会话的上游来源）
 			BaizhiCookie string `json:"baizhiCookie"`
+			// cookies 是整组网页会话 Cookie（仅 chatgpt 渠道用；其余渠道空）
+			Cookies map[string]string `json:"cookies"`
 			// extra 渠道扩展凭据袋（officeace 等；其余渠道空）
 			Extra        map[string]string `json:"extra"`
 			UID          string            `json:"uid"`
@@ -218,6 +227,7 @@ func Parse(raw []byte) (*Auth, error) {
 			SigningSecret: f.SigningSecret,
 			ConsoleCookie: f.ConsoleCookie,
 			BaizhiCookie:  f.BaizhiCookie,
+			Cookies:       f.Cookies,
 			Extra:         f.Extra,
 			UID:           f.UID,
 			EnterpriseID:  f.EnterpriseID,
@@ -261,6 +271,8 @@ func (a *Auth) saveAtomicLocked() error {
 			"consoleCookie": a.ConsoleCookie,
 			// baizhiCookie 同上：仅 MonkeyCode 用（百智云会话 Cookie）
 			"baizhiCookie": a.BaizhiCookie,
+			// cookies 仅 chatgpt 用（整组网页会话 Cookie）
+			"cookies": a.Cookies,
 			// extra 仅 officeace 等扩展渠道非空；其余渠道写空 map 无副作用
 			"extra": a.Extra,
 		},
@@ -523,6 +535,10 @@ func LoadTeleAgentDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "t
 // LoadDeepAIDir 扫描 DeepAI Code 渠道凭证（deepai-*.json）。
 // 凭据是一枚不轮换的 API Key（存于 AccessToken）；MachineID 决定免费额度身份。
 func LoadDeepAIDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "deepai") }
+
+// LoadChatGPTDir 扫描 chatgpt 网页逆向渠道凭证（chatgpt-*.json）。
+// 凭据是整组网页会话：AccessToken（Authorization）+ Cookies（Cookie 族）+ DeviceID。
+func LoadChatGPTDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "chatgpt") }
 
 func loadPrefixed(dir, prefix string) ([]*Auth, error) {
 	files, err := filepath.Glob(filepath.Join(dir, prefix+"-*.json"))

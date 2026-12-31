@@ -1075,6 +1075,12 @@ body {
 .badge.cline { background: #15803d; }
 .fees .ch-header.cline td { color: #15803d; }
 
+/* chatgpt：ChatGPT Web 网页逆向通道（石墨青） */
+.btn.primary.alt.chatgpt { background: #486262; border-color: #486262; }
+.btn.primary.alt.chatgpt:hover { background: #3d5454; }
+.badge.chatgpt { background: #486262; }
+.fees .ch-header.chatgpt td { color: #486262; }
+
 /* deepai：DeepAI Code 渠道（墨绿青，与既有配色区分） */
 .btn.primary.alt.deepai { background: #134e4a; border-color: #134e4a; }
 .btn.primary.alt.deepai:hover { background: #0f3f3c; }

@@ -438,8 +438,8 @@ function renderTopbar() {
 }
 
 // 渠道显示名与 CSS 短类名（后端 group / 费率 channel 均为 provider.Kind）。
-const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", raccoon: "商汤小浣熊", loomy: "Loomy", monkeycode: "MonkeyCode", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", officeace: "OfficeAce", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", cline: "Cline", comate: "WPS Comate", lingxi: "WPS 灵犀", teleagent: "TeleAgent", deepai: "DeepAI Code", doubao: "豆包" };
-const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", raccoon: "raccoon", loomy: "loomy", monkeycode: "monkeycode", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", officeace: "officeace", modelscope: "modelscope", modelscopeai: "modelscopeai", cline: "cline", comate: "comate", lingxi: "lingxi", teleagent: "teleagent", deepai: "deepai", doubao: "doubao" };
+const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", raccoon: "商汤小浣熊", loomy: "Loomy", monkeycode: "MonkeyCode", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", officeace: "OfficeAce", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", cline: "Cline", comate: "WPS Comate", lingxi: "WPS 灵犀", teleagent: "TeleAgent", deepai: "DeepAI Code", chatgpt: "ChatGPT Web", doubao: "豆包" };
+const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", raccoon: "raccoon", loomy: "loomy", monkeycode: "monkeycode", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", officeace: "officeace", modelscope: "modelscope", modelscopeai: "modelscopeai", cline: "cline", comate: "comate", lingxi: "lingxi", teleagent: "teleagent", deepai: "deepai", chatgpt: "chatgpt", doubao: "doubao" };
 const chLabel = (k) => CH_LABEL[k] || "WorkBuddy";
 const chClass = (k) => CH_CLASS[k] || "wb";
 // chNameOf 数据驱动的渠道名（用量面板 / 流水 / 图表）：命中显示名则用显示名，
@@ -467,7 +467,7 @@ function chPrefixChip(k) {
 // WorkBuddy 国际版不提供手动签到，而是自动对话保活领日活奖励；千问办公无签到活动；
 // ZCode / Gemini 无签到活动（ZCode 的领取依赖网页验证码，本工具不实现）；
 // 小浣熊（R65 setting_info 惰性落账）/ Loomy / MonkeyCode 已实现签到，保留手动按钮。
-const NO_EXPLICIT_CHECKIN = new Set(["qoder", "workbuddyai", "glm", "qwenwork", "zcode", "gemini", "comate", "deepai"]);
+const NO_EXPLICIT_CHECKIN = new Set(["qoder", "workbuddyai", "glm", "qwenwork", "zcode", "gemini", "comate", "deepai", "chatgpt"]);
 const noExplicitCheckin = (g) => NO_EXPLICIT_CHECKIN.has(g);
 // 导入型渠道：凭据由本机已登录的官方客户端提供，没有浏览器登录流程（见 internal/app/import_local.go）。
 const IMPORT_LOCAL_CHANNELS = new Set(["raccoon", "loomy", "monkeycode", "officeace"]);
@@ -483,7 +483,7 @@ const noCheckinText = (g) => NO_CHECKIN_TAG[g] || "无签到";
 // 无积分概念的渠道：积分区域显示「不适用」，并隐藏刷新积分/明细入口。
 // 历史名单（渠道本体已移除，仅为兼容旧 state/旧流水）：kilo / oczen / cline；
 // 与后端 creditsNAKind 同口径。
-const NO_CREDITS_BUILTIN = new Set(["kilo", "oczen", "cline"]);
+const NO_CREDITS_BUILTIN = new Set(["kilo", "oczen", "cline", "chatgpt"]);
 
 // creditsText 账号卡片的积分文案。
 // 拆成「可用 / 不可用 / 临期」三个数字：渠道（如 TraeWork）会下发官方客户端专用的
@@ -1656,6 +1656,36 @@ async function submitComateSID() {
   }
 }
 
+// ---------- ChatGPT Web：粘贴两段网页凭据 ----------
+
+// submitChatGPTAuth 提交两段凭据：后端先打一次零配额 /backend-api/me 校验，通过才落盘。
+async function submitChatGPTAuth() {
+  const cookie = ($("cgptCookieInput").value || "").trim();
+  const authorization = ($("cgptAuthInput").value || "").trim();
+  // 本地先点名缺哪一段（不打上游）：后端的同类报错也这么写，但少一次往返。
+  if (!cookie) { $("cgptErr").textContent = "请粘贴 Cookie 头（整段）"; return; }
+  if (!authorization) { $("cgptErr").textContent = "请粘贴 Authorization 头（Bearer eyJ…）"; return; }
+  const btn = $("btnCgptSubmit");
+  btn.disabled = true;
+  $("cgptErr").textContent = "验证中…";
+  try {
+    const r = await api("/api/login/chatgpt_auth", { cookie, authorization });
+    // 成功：先清空输入框再关弹层（凭据不得留在 DOM 里）
+    $("cgptCookieInput").value = "";
+    $("cgptAuthInput").value = "";
+    $("chatgptOverlay").classList.add("hidden");
+    if (r && r.warn) toast(r.warn, 8000);
+    toast("ChatGPT Web 账号已添加");
+    await loadState();
+    refreshFees();
+  } catch (e) {
+    // 失败：错误留在弹层里（不关、不清），用户只需改其中一段
+    $("cgptErr").textContent = e.message || "验证失败";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ---------- DeepAI Code：粘贴 API Key ----------
 
 async function submitDeepAIKey() {
@@ -2256,6 +2286,15 @@ function bind() {
   };
   $("btnDeepAIKeySubmit").onclick = submitDeepAIKey;
   $("btnDeepAICancel").onclick = () => $("deepaiOverlay").classList.add("hidden");
+  $("btnAddChatGPT").onclick = () => {
+    $("cgptErr").textContent = "";
+    $("cgptCookieInput").value = "";
+    $("cgptAuthInput").value = "";
+    $("chatgptOverlay").classList.remove("hidden");
+    setTimeout(() => $("cgptCookieInput").focus(), 30);
+  };
+  $("btnCgptSubmit").onclick = submitChatGPTAuth;
+  $("btnCgptCancel").onclick = () => $("chatgptOverlay").classList.add("hidden");
   $("btnAddDoubao").onclick = () => openDoubaoDialog();
   $("btnDoubaoQrStart").onclick = () => startDoubaoQr();
   $("btnDoubaoCancel").onclick = () => closeDoubaoDialog();
