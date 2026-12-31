@@ -438,8 +438,8 @@ function renderTopbar() {
 }
 
 // 渠道显示名与 CSS 短类名（后端 group / 费率 channel 均为 provider.Kind）。
-const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", raccoon: "商汤小浣熊", loomy: "Loomy", monkeycode: "MonkeyCode", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", officeace: "OfficeAce", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", cline: "Cline", comate: "WPS Comate", doubao: "豆包" };
-const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", raccoon: "raccoon", loomy: "loomy", monkeycode: "monkeycode", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", officeace: "officeace", modelscope: "modelscope", modelscopeai: "modelscopeai", cline: "cline", comate: "comate", doubao: "doubao" };
+const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", raccoon: "商汤小浣熊", loomy: "Loomy", monkeycode: "MonkeyCode", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", officeace: "OfficeAce", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", cline: "Cline", comate: "WPS Comate", lingxi: "WPS 灵犀", doubao: "豆包" };
+const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", raccoon: "raccoon", loomy: "loomy", monkeycode: "monkeycode", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", officeace: "officeace", modelscope: "modelscope", modelscopeai: "modelscopeai", cline: "cline", comate: "comate", lingxi: "lingxi", doubao: "doubao" };
 const chLabel = (k) => CH_LABEL[k] || "WorkBuddy";
 const chClass = (k) => CH_CLASS[k] || "wb";
 // chNameOf 数据驱动的渠道名（用量面板 / 流水 / 图表）：命中显示名则用显示名，
@@ -1656,6 +1656,38 @@ async function submitComateSID() {
   }
 }
 
+// ---------- WPS 灵犀：粘贴 wps_sid ----------
+
+function openLingxiDialog() {
+  $("lingxiErr").textContent = "";
+  $("lingxiSidInput").value = "";
+  $("lingxiOverlay").classList.remove("hidden");
+  setTimeout(() => $("lingxiSidInput").focus(), 30);
+}
+
+// submitLingxiSID 提交用户粘贴的 wps_sid：后端只做「GET plans 验证 + 落盘」，零智点消耗。
+async function submitLingxiSID() {
+  const sid = ($("lingxiSidInput").value || "").trim();
+  if (!sid) { $("lingxiErr").textContent = "请粘贴 wps_sid Cookie"; return; }
+  const btn = $("btnLingxiSubmit");
+  btn.disabled = true;
+  $("lingxiErr").textContent = "验证中…";
+  try {
+    const r = await api("/api/login/lingxi_sid", { sid });
+    $("lingxiOverlay").classList.add("hidden");
+    $("lingxiSidInput").value = "";
+    if (r && r.warning) toast(r.warning);
+    if (r && r.warn) toast(r.warn);
+    toast("WPS 灵犀账号已添加");
+    await loadState();
+    refreshFees();
+  } catch (e) {
+    $("lingxiErr").textContent = e.message || "验证失败";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ---------- 豆包：扫码登录 ----------
 
 function openDoubaoDialog() {
@@ -2154,6 +2186,9 @@ function bind() {
   $("btnAddComate").onclick = () => openComateDialog();
   $("btnComateSubmit").onclick = submitComateSID;
   $("btnComateCancel").onclick = () => $("comateOverlay").classList.add("hidden");
+  $("btnAddLingxi").onclick = () => openLingxiDialog();
+  $("btnLingxiSubmit").onclick = submitLingxiSID;
+  $("btnLingxiCancel").onclick = () => $("lingxiOverlay").classList.add("hidden");
   $("btnAddDoubao").onclick = () => openDoubaoDialog();
   $("btnDoubaoQrStart").onclick = () => startDoubaoQr();
   $("btnDoubaoCancel").onclick = () => closeDoubaoDialog();

@@ -39,6 +39,7 @@ import (
 	"wild-view/internal/gemini"
 	"wild-view/internal/glm"
 	"wild-view/internal/ledger"
+	"wild-view/internal/lingxi"
 	"wild-view/internal/lobsterai"
 	"wild-view/internal/loomy"
 	"wild-view/internal/minimax"
@@ -243,6 +244,11 @@ func main() {
 	if err != nil {
 		fatal("读取 Comate 账号目录失败：%v", err)
 	}
+	// WPS 灵犀：同为粘贴型渠道（wps_sid），但有每日签到（领智点）。
+	lxAuths, err := auth.LoadLingxiDir(cfg.AuthDir)
+	if err != nil {
+		fatal("读取 Lingxi 账号目录失败：%v", err)
+	}
 	// Gemini（Google Code Assist）：正常多账号渠道，凭据由 loopback OAuth 登录写入 auths/gemini-*.json。
 	gemAuths, err := auth.LoadGeminiDir(cfg.AuthDir)
 	if err != nil {
@@ -346,6 +352,11 @@ func main() {
 	for _, a := range cmAuths {
 		cmPool.Add(a)
 	}
+	// WPS 灵犀：多账号 sid 池（与 comate 同一 WPS 账号体系，门禁独立）。
+	lxPool := pool.New(filepath.Join(stateDir, "state-lingxi.json"))
+	for _, a := range lxAuths {
+		lxPool.Add(a)
+	}
 	// ZCode：真多账号池（每个智谱账号一份凭据 + device_mid），不置 SingleAccount。
 	zcdPool := pool.New(filepath.Join(stateDir, "state-zcode.json"))
 	for _, a := range zcdAuths {
@@ -408,6 +419,8 @@ func main() {
 	dbUp.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
 	cmUp := comate.New()
 	cmUp.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
+	lxUp := lingxi.New()
+	lxUp.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
 	glmUp := glm.New()
 	glmUp.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
 
@@ -530,6 +543,9 @@ func main() {
 	// WPS Comate：无签到活动、Cookie 不轮换 ⇒ 定时任务全关（与 cline 同口径）。
 	cmSch := scheduler.New(scheduler.Config{Pool: cmPool, Upstream: cmUp, Name: "comate",
 		CheckinMinutes: []int{}, KeepaliveHours: []int{}})
+	// WPS 灵犀：有每日签到（领智点），时刻跟随全局；Cookie 不轮换 ⇒ 保活空切片。
+	lxSch := scheduler.New(scheduler.Config{Pool: lxPool, Upstream: lxUp, Name: "lingxi",
+		CheckinMinutes: checkinMinutes, FollowGlobalCheckin: true, KeepaliveHours: []int{}, Ledger: lg})
 	// 纯签到总开关 + 临期展示窗口：把运行态下发给每个调度器，而不是只写配置文件。
 	// 关闭 → 清空签到时刻（保留各自快照）；重新打开 → 恢复该渠道自己的时刻。
 	// 临期窗口必须一起下发：签到路径会用同一个窗口重写 pool 里的 expiring，
@@ -537,7 +553,7 @@ func main() {
 	expDays := cfg.ExpiringThresholdDays()
 	for _, s := range []*scheduler.Scheduler{
 		wbSch, trSch, qdSch, wbaSch, qwSch, qcnSch, qcmSch, mcSch,
-		rcSch, lmSch, oaSch, mimSch, lobSch, zcdSch, gemSch, caSch, glmSch, clSch, dbSch, cmSch,
+		rcSch, lmSch, oaSch, mimSch, lobSch, zcdSch, gemSch, caSch, glmSch, clSch, dbSch, cmSch, lxSch,
 	} {
 		s.SetCheckinEnabled(cfg.Features.CheckinEnabled)
 		s.SetExpiringDays(expDays)
@@ -571,6 +587,7 @@ func main() {
 		provider.Cline: {Kind: provider.Cline, Pool: clPool, Upstream: clUp, Scheduler: clSch, StaticModels: cline.StaticModels()},
 		provider.Doubao: {Kind: provider.Doubao, Pool: dbPool, Upstream: dbUp, Scheduler: dbSch, StaticModels: doubao.StaticModels()},
 		provider.Comate: {Kind: provider.Comate, Pool: cmPool, Upstream: cmUp, Scheduler: cmSch, StaticModels: comate.StaticModels()},
+		provider.Lingxi: {Kind: provider.Lingxi, Pool: lxPool, Upstream: lxUp, Scheduler: lxSch, StaticModels: lingxi.StaticModels()},
 	}
 
 	appInst, err := app.New(app.Options{
@@ -666,6 +683,8 @@ func main() {
 	// 豆包的 Run 不可漏（R34）：本渠道有每日签到任务。
 	go dbSch.Run(sctx)
 	go cmSch.Run(sctx)
+	// 灵犀的 Run 不可漏：本渠道有每日签到任务。
+	go lxSch.Run(sctx)
 
 	// 积分自动刷新覆盖全部渠道：
 	// - workbuddyai / qoder 无签到活动，不自动刷就会一直显示旧值或 0；

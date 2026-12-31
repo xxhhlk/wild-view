@@ -70,6 +70,9 @@ const (
 	// Comate WPS Comate：凭据是 wps_sid Cookie（粘贴型，不轮换）；模型面原样透传
 	// 上游 /models，无签到、无余额端点。
 	Comate Kind = "comate"
+	// Lingxi WPS 灵犀：与 Comate 同一 WPS 账号体系（同一 wps_sid）但门禁独立；
+	// 有每日签到（领智点）与余额端点。
+	Lingxi Kind = "lingxi"
 )
 
 func (k Kind) String() string { return string(k) }
@@ -84,7 +87,7 @@ func BuiltinKinds() map[string]bool {
 	m := map[string]bool{}
 	for _, k := range []Kind{WorkBuddy, WorkBuddyAI, TraeWork, Qoder, QoderCN, QoderCOM,
 		QwenWork, MonkeyCode, Raccoon, Loomy, TraeCode, GLM, OfficeAce, Minimax, LobsterAI,
-		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI, Cline, Doubao, Comate} {
+		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI, Cline, Doubao, Comate, Lingxi} {
 		m[k.String()] = true
 	}
 	for ns := range ModelNamespaces {

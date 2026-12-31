@@ -26,6 +26,7 @@ import (
 	"wild-view/internal/config"
 	"wild-view/internal/doubao"
 	"wild-view/internal/ledger"
+	"wild-view/internal/lingxi"
 	"wild-view/internal/login"
 	logincodearts "wild-view/internal/login_codearts"
 	logindoubao "wild-view/internal/login_doubao"
@@ -401,6 +402,7 @@ var channelOrder = map[provider.Kind]int{
 	provider.Cline:        16,
 	provider.Doubao:       17,
 	provider.Comate:       18,
+	provider.Lingxi:       19,
 }
 
 // feeChannelOrder 「模型列表和费率」面板的渠道分组顺序。
@@ -1816,6 +1818,62 @@ func comateNicknameFor(uid, prev string, fetch func() (string, error)) string {
 	return comateNickname(uid)
 }
 
+// ---------- WPS 灵犀：粘贴 wps_sid ----------
+
+// SubmitLingxiSID 提交用户粘贴的 wps_sid Cookie：验证 → 落盘 → 重载账号池。
+func (a *App) SubmitLingxiSID(sid string) (string, string, error) {
+	s := strings.TrimSpace(sid)
+	if s == "" {
+		return "", "", errors.New("wps_sid 不能为空")
+	}
+	uid, err := lingxi.ValidateSID(s)
+	if err != nil {
+		return "", "", err
+	}
+	warn, err := a.persistLingxiAccount(s, uid)
+	if err != nil {
+		return "", "", err
+	}
+	// 日志零 token：只打 uid，绝不打完整 sid
+	log.Printf("lingxi 账号已添加（粘贴 wps_sid）uid=%s 同账号告警=%v", uid, warn != "")
+	return uid, warn, nil
+}
+
+// persistLingxiAccount lingxi 账号入库的唯一路径：同账号检测 → 落盘 → 重载账号池。
+func (a *App) persistLingxiAccount(sid string, uid string) (string, error) {
+	warn := ""
+	if existing, lerr := auth.LoadLingxiDir(a.cfg.AuthDir); lerr == nil {
+		for _, e := range existing {
+			if e.AccessTokenValue() == sid {
+				warn = fmt.Sprintf("这个 wps_sid 与已添加的账号 %s 相同（智点按 WPS 账号计），"+
+					"重复添加不会增加可用智点。请换一个 WPS 账号的 wps_sid。", e.UID)
+				break
+			}
+		}
+	}
+
+	_ = os.MkdirAll(a.cfg.AuthDir, 0o755)
+	nick := "WPS 账号 " + uid
+	if len(uid) > 6 {
+		nick = "WPS 账号 " + uid[len(uid)-6:]
+	}
+	la := &auth.Auth{
+		Kind:        "lingxi",
+		UID:         uid,
+		Nickname:    nick,
+		AccessToken: sid,
+		// Cookie 无过期概念：ExpiresAt 必须远期，0 会让 NeedsRefresh 恒真
+		ExpiresAt: lingxi.FarFutureExpiry(),
+		FilePath:  filepath.Join(a.cfg.AuthDir, "lingxi-"+uid+".json"),
+	}
+	if err := la.SaveAtomic(); err != nil {
+		return "", fmt.Errorf("保存 Lingxi 凭据失败：%w", err)
+	}
+	a.reloadAccounts()
+	a.afterAccountAdded(provider.Lingxi)
+	return warn, nil
+}
+
 // ---------- 豆包：扫码登录 ----------
 
 // StartDoubaoQRLogin 发起豆包扫码登录：服务端向 passport 申请二维码，面板用 <img>
@@ -2348,6 +2406,14 @@ func (a *App) reloadAccounts() {
 		auths, err := auth.LoadComateDir(a.cfg.AuthDir)
 		if err != nil {
 			log.Printf("reload comate accounts: %v", err)
+		} else {
+			rt.Pool.SyncToDir(auths)
+		}
+	}
+	if rt := a.runtime(provider.Lingxi); rt != nil && rt.Pool != nil {
+		auths, err := auth.LoadLingxiDir(a.cfg.AuthDir)
+		if err != nil {
+			log.Printf("reload lingxi accounts: %v", err)
 		} else {
 			rt.Pool.SyncToDir(auths)
 		}
@@ -3627,6 +3693,22 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 			return
 		}
 		uid, warn, err := a.SubmitComateSID(req.SID)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid, "warn": warn})
+	})
+	// WPS 灵犀：粘贴 wps_sid（与 Comate 同一账号体系，门禁独立）。
+	mux.HandleFunc("POST /api/login/lingxi_sid", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SID string `json:"sid"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			apiError(w, http.StatusBadRequest, "请求体解析失败")
+			return
+		}
+		uid, warn, err := a.SubmitLingxiSID(req.SID)
 		if err != nil {
 			apiError(w, http.StatusBadRequest, err.Error())
 			return

@@ -1081,6 +1081,12 @@ body {
 .badge.comate { background: #d97706; }
 .fees .ch-header.comate td { color: #b45309; }
 
+/* lingxi：WPS 灵犀渠道（电紫，kdocs 灵犀品牌色系，与 comate 橙拉开） */
+.btn.primary.alt.lingxi { background: #7c3aed; border-color: #7c3aed; }
+.btn.primary.alt.lingxi:hover { background: #6d28d9; }
+.badge.lingxi { background: #7c3aed; }
+.fees .ch-header.lingxi td { color: #6d28d9; }
+
 /* doubao：豆包扫码渠道（酒红/勃艮第，避开既有暖橙与紫系） */.btn.primary.alt.doubao { background: #7c2742; border-color: #7c2742; }
 .btn.primary.alt.doubao:hover { background: #6a2038; }
 .badge.doubao { background: #7c2742; }

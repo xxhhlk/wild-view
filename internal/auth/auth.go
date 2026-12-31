@@ -511,6 +511,11 @@ func LoadDoubaoDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "doub
 // 存于 AccessToken；Cookie 不轮换 ⇒ 无 refresh/保活/签到，ExpiresAt 恒远期。
 func LoadComateDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "comate") }
 
+// LoadLingxiDir 扫描 WPS 灵犀渠道凭证（lingxi-*.json）。
+// 与 comate 同为「粘贴型」渠道：凭据同为 wps_sid Cookie，存于 AccessToken；
+// Cookie 不轮换 ⇒ 无 refresh/保活，ExpiresAt 恒远期；灵犀有每日签到（领智点）。
+func LoadLingxiDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "lingxi") }
+
 func loadPrefixed(dir, prefix string) ([]*Auth, error) {
 	files, err := filepath.Glob(filepath.Join(dir, prefix+"-*.json"))
 	if err != nil {
