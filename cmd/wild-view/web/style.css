@@ -1075,6 +1075,12 @@ body {
 .badge.cline { background: #15803d; }
 .fees .ch-header.cline td { color: #15803d; }
 
+/* teleagent：中国电信 TeleAI 渠道（青蓝，与既有配色区分） */
+.btn.primary.alt.teleagent { background: #1c788c; border-color: #1c788c; }
+.btn.primary.alt.teleagent:hover { background: #16657a; }
+.badge.teleagent { background: #1c788c; }
+.fees .ch-header.teleagent td { color: #1c788c; }
+
 /* comate：WPS Comate 渠道（琥珀橙，WPS 品牌色系） */
 .btn.primary.alt.comate { background: #d97706; border-color: #d97706; }
 .btn.primary.alt.comate:hover { background: #b45309; }

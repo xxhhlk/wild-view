@@ -438,8 +438,8 @@ function renderTopbar() {
 }
 
 // 渠道显示名与 CSS 短类名（后端 group / 费率 channel 均为 provider.Kind）。
-const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", raccoon: "商汤小浣熊", loomy: "Loomy", monkeycode: "MonkeyCode", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", officeace: "OfficeAce", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", cline: "Cline", comate: "WPS Comate", lingxi: "WPS 灵犀", doubao: "豆包" };
-const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", raccoon: "raccoon", loomy: "loomy", monkeycode: "monkeycode", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", officeace: "officeace", modelscope: "modelscope", modelscopeai: "modelscopeai", cline: "cline", comate: "comate", lingxi: "lingxi", doubao: "doubao" };
+const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", raccoon: "商汤小浣熊", loomy: "Loomy", monkeycode: "MonkeyCode", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", officeace: "OfficeAce", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", cline: "Cline", comate: "WPS Comate", lingxi: "WPS 灵犀", teleagent: "TeleAgent", doubao: "豆包" };
+const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", raccoon: "raccoon", loomy: "loomy", monkeycode: "monkeycode", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", officeace: "officeace", modelscope: "modelscope", modelscopeai: "modelscopeai", cline: "cline", comate: "comate", lingxi: "lingxi", teleagent: "teleagent", doubao: "doubao" };
 const chLabel = (k) => CH_LABEL[k] || "WorkBuddy";
 const chClass = (k) => CH_CLASS[k] || "wb";
 // chNameOf 数据驱动的渠道名（用量面板 / 流水 / 图表）：命中显示名则用显示名，
@@ -1656,6 +1656,33 @@ async function submitComateSID() {
   }
 }
 
+// ---------- TeleAgent：粘贴 X-Token ----------
+
+// submitTeleAgentToken 提交官方桌面端的 X-Token：后端先解 JWT 取身份、再调一次只读用户中心探针。
+async function submitTeleAgentToken() {
+  const token = ($("teleAgentTokenInput").value || "").trim();
+  if (!token) { $("teleAgentErr").textContent = "请粘贴 X-Token"; return; }
+  if (token.split(".").length !== 3) {
+    $("teleAgentErr").textContent = "X-Token 应为三段式 JWT（形如 xxx.yyy.zzz）";
+    return;
+  }
+  const btn = $("btnTeleAgentSubmit");
+  btn.disabled = true;
+  $("teleAgentErr").textContent = "验证中…";
+  try {
+    await api("/api/login/teleagent_token", { token });
+    $("teleAgentOverlay").classList.add("hidden");
+    $("teleAgentTokenInput").value = "";
+    toast("TeleAgent 账号已添加");
+    await loadState();
+    refreshFees();
+  } catch (e) {
+    $("teleAgentErr").textContent = e.message || "验证失败";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ---------- WPS 灵犀：粘贴 wps_sid ----------
 
 function openLingxiDialog() {
@@ -2189,6 +2216,14 @@ function bind() {
   $("btnAddLingxi").onclick = () => openLingxiDialog();
   $("btnLingxiSubmit").onclick = submitLingxiSID;
   $("btnLingxiCancel").onclick = () => $("lingxiOverlay").classList.add("hidden");
+  $("btnAddTeleAgent").onclick = () => {
+    $("teleAgentErr").textContent = "";
+    $("teleAgentTokenInput").value = "";
+    $("teleAgentOverlay").classList.remove("hidden");
+    setTimeout(() => $("teleAgentTokenInput").focus(), 30);
+  };
+  $("btnTeleAgentSubmit").onclick = submitTeleAgentToken;
+  $("btnTeleAgentCancel").onclick = () => $("teleAgentOverlay").classList.add("hidden");
   $("btnAddDoubao").onclick = () => openDoubaoDialog();
   $("btnDoubaoQrStart").onclick = () => startDoubaoQr();
   $("btnDoubaoCancel").onclick = () => closeDoubaoDialog();

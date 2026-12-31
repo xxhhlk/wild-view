@@ -57,6 +57,7 @@ import (
 	"wild-view/internal/scheduler"
 	statsEngine "wild-view/internal/stats"
 	"wild-view/internal/systray"
+	"wild-view/internal/teleagent"
 )
 
 // Version 版本号。
@@ -403,6 +404,7 @@ var channelOrder = map[provider.Kind]int{
 	provider.Doubao:       17,
 	provider.Comate:       18,
 	provider.Lingxi:       19,
+	provider.TeleAgent:    20,
 }
 
 // feeChannelOrder 「模型列表和费率」面板的渠道分组顺序。
@@ -1874,6 +1876,88 @@ func (a *App) persistLingxiAccount(sid string, uid string) (string, error) {
 	return warn, nil
 }
 
+// ---------- TeleAgent：粘贴 X-Token ----------
+
+// SubmitTeleAgentToken 提交用户粘贴的 X-Token（官方桌面端的 operationToken）。
+func (a *App) SubmitTeleAgentToken(token string) (string, error) {
+	return a.saveTeleAgentToken(token, "粘贴 X-Token")
+}
+
+// saveTeleAgentToken 解析 JWT 取身份 -> 零成本用户中心探针 -> 落盘 -> 重载账号池。
+//
+// 落盘前把 install_id/device_id 写进 auth.extra：签名覆盖 installId，必须跨重启稳定；
+// deviceId 与官方客户端不一致会触发风控 40105，故只抄本机 device-meta.json。
+func (a *App) saveTeleAgentToken(token, source string) (string, error) {
+	tok := strings.TrimSpace(token)
+	if tok == "" {
+		return "", fmt.Errorf("token 不能为空")
+	}
+	id, err := teleagent.ParseIdentity(tok)
+	if err != nil {
+		return "", fmt.Errorf("token 格式不正确：%w", err)
+	}
+	if !id.ExpiresAt.IsZero() && !id.ExpiresAt.After(time.Now()) {
+		return "", fmt.Errorf("token 已于 %s 过期，请重新登录或复制新 token",
+			id.ExpiresAt.Format("2006-01-02 15:04:05"))
+	}
+
+	extras := teleagent.CredentialExtras()
+	name := id.Nickname
+	// 重贴凭据不冲掉用户手工改过的展示名；同时保住首次导入时生成的 installId。
+	if existing, lerr := auth.LoadTeleAgentDir(a.cfg.AuthDir); lerr == nil {
+		for _, e := range existing {
+			if e.UID != id.UID {
+				continue
+			}
+			if e.Nickname != "" {
+				name = e.Nickname
+			}
+			if v := e.Extra[teleagent.ExtraInstallID]; v != "" {
+				extras[teleagent.ExtraInstallID] = v
+			}
+			if extras[teleagent.ExtraDeviceID] == "" {
+				if v := e.Extra[teleagent.ExtraDeviceID]; v != "" {
+					extras[teleagent.ExtraDeviceID] = v
+				}
+			}
+		}
+	}
+	if name == "" {
+		tail := id.UID
+		if len(tail) > 6 {
+			tail = tail[len(tail)-6:]
+		}
+		name = "TeleAgent " + tail
+	}
+
+	_ = os.MkdirAll(a.cfg.AuthDir, 0o755)
+	// UID 来自 token，可能含路径分隔符；文件名必须过滤。
+	exp := id.ExpiresAt.Unix()
+	if id.ExpiresAt.IsZero() {
+		exp = 0
+	}
+	ca := &auth.Auth{
+		Kind:        "teleagent",
+		UID:         id.UID,
+		Nickname:    name,
+		AccessToken: tok,
+		ExpiresAt:   exp,
+		Extra:       extras,
+		FilePath:    filepath.Join(a.cfg.AuthDir, "teleagent-"+sanitizeUID(id.UID)+".json"),
+	}
+	// 用户中心是只读 GET，零积分消耗、不改变上游任何状态。
+	if _, err := teleagent.NewWithTimeout(30 * time.Second).Validate(ca); err != nil {
+		return "", fmt.Errorf("验证 TeleAgent token 失败：%w", err)
+	}
+	if err := ca.SaveAtomic(); err != nil {
+		return "", fmt.Errorf("保存 TeleAgent 凭据失败：%w", err)
+	}
+	log.Printf("teleagent 账号已添加（%s）uid=%s name=%s", source, id.UID, name)
+	a.reloadAccounts()
+	a.afterAccountAdded(provider.TeleAgent)
+	return id.UID, nil
+}
+
 // ---------- 豆包：扫码登录 ----------
 
 // StartDoubaoQRLogin 发起豆包扫码登录：服务端向 passport 申请二维码，面板用 <img>
@@ -2414,6 +2498,14 @@ func (a *App) reloadAccounts() {
 		auths, err := auth.LoadLingxiDir(a.cfg.AuthDir)
 		if err != nil {
 			log.Printf("reload lingxi accounts: %v", err)
+		} else {
+			rt.Pool.SyncToDir(auths)
+		}
+	}
+	if rt := a.runtime(provider.TeleAgent); rt != nil && rt.Pool != nil {
+		auths, err := auth.LoadTeleAgentDir(a.cfg.AuthDir)
+		if err != nil {
+			log.Printf("reload teleagent accounts: %v", err)
 		} else {
 			rt.Pool.SyncToDir(auths)
 		}
@@ -3714,6 +3806,22 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid, "warn": warn})
+	})
+	// TeleAgent：粘贴官方桌面端的 X-Token。
+	mux.HandleFunc("POST /api/login/teleagent_token", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Token string `json:"token"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			apiError(w, http.StatusBadRequest, "请求体解析失败")
+			return
+		}
+		uid, err := a.SubmitTeleAgentToken(req.Token)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid})
 	})
 	// 豆包扫码登录（三段式：发起 / 轮询状态 / 取消）。
 	mux.HandleFunc("POST /api/login/doubao_qr", func(w http.ResponseWriter, r *http.Request) {

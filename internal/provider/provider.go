@@ -73,6 +73,9 @@ const (
 	// Lingxi WPS 灵犀：与 Comate 同一 WPS 账号体系（同一 wps_sid）但门禁独立；
 	// 有每日签到（领智点）与余额端点。
 	Lingxi Kind = "lingxi"
+	// TeleAgent 中国电信 TeleAI：凭据是官方桌面端的 X-Token（会随 refresh 轮换）；
+	// 有每日登录积分，刷新后必须落盘。
+	TeleAgent Kind = "teleagent"
 )
 
 func (k Kind) String() string { return string(k) }
@@ -87,7 +90,7 @@ func BuiltinKinds() map[string]bool {
 	m := map[string]bool{}
 	for _, k := range []Kind{WorkBuddy, WorkBuddyAI, TraeWork, Qoder, QoderCN, QoderCOM,
 		QwenWork, MonkeyCode, Raccoon, Loomy, TraeCode, GLM, OfficeAce, Minimax, LobsterAI,
-		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI, Cline, Doubao, Comate, Lingxi} {
+		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI, Cline, Doubao, Comate, Lingxi, TeleAgent} {
 		m[k.String()] = true
 	}
 	for ns := range ModelNamespaces {

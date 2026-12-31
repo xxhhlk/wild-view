@@ -516,6 +516,10 @@ func LoadComateDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "coma
 // Cookie 不轮换 ⇒ 无 refresh/保活，ExpiresAt 恒远期；灵犀有每日签到（领智点）。
 func LoadLingxiDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "lingxi") }
 
+// LoadTeleAgentDir 扫描 TeleAgent 渠道凭证（teleagent-*.json）。
+// 凭据是官方桌面端的 X-Token（一枚 token = 一个账号），token 会随 refresh 轮换并落盘。
+func LoadTeleAgentDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "teleagent") }
+
 func loadPrefixed(dir, prefix string) ([]*Auth, error) {
 	files, err := filepath.Glob(filepath.Join(dir, prefix+"-*.json"))
 	if err != nil {
