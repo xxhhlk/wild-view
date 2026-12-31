@@ -503,6 +503,9 @@ func LoadOfficeAceDir(dir string) ([]*Auth, error) {
 // LoadClineDir 扫描 Cline API Key 凭据（cline-*.json）。
 func LoadClineDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "cline") }
 
+// LoadDoubaoDir 扫描豆包凭据（doubao-*.json）。Cookie 形态，无 refresh 端点。
+func LoadDoubaoDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "doubao") }
+
 func loadPrefixed(dir, prefix string) ([]*Auth, error) {
 	files, err := filepath.Glob(filepath.Join(dir, prefix+"-*.json"))
 	if err != nil {

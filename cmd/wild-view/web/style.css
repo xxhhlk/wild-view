@@ -1075,6 +1075,16 @@ body {
 .badge.cline { background: #15803d; }
 .fees .ch-header.cline td { color: #15803d; }
 
+/* doubao：豆包扫码渠道（酒红/勃艮第，避开既有暖橙与紫系） */
+.btn.primary.alt.doubao { background: #7c2742; border-color: #7c2742; }
+.btn.primary.alt.doubao:hover { background: #6a2038; }
+.badge.doubao { background: #7c2742; }
+.fees .ch-header.doubao td { color: #7c2742; }
+.doubao-qr-box { display: flex; justify-content: center; margin: 10px 0 6px; }
+.doubao-qr { width: 180px; height: 180px; border: 1px solid var(--border); border-radius: 8px; background: #fff; image-rendering: pixelated; }
+.doubao-qr-empty { width: 180px; height: 180px; display: flex; align-items: center; justify-content: center;
+  border: 1px dashed var(--border); border-radius: 8px; color: var(--muted); font-size: 12.5px; }
+
 /* officeace：华为云果办渠道（华为红，与既有色系区分） */
 .btn.primary.alt.officeace { background: #cf0a2c; border-color: #cf0a2c; }
 .btn.primary.alt.officeace:hover { background: #a9081f; }

@@ -23,9 +23,11 @@ import (
 	"wild-view/internal/auth"
 	"wild-view/internal/cline"
 	"wild-view/internal/config"
+	"wild-view/internal/doubao"
 	"wild-view/internal/ledger"
 	"wild-view/internal/login"
 	logincodearts "wild-view/internal/login_codearts"
+	logindoubao "wild-view/internal/login_doubao"
 	logingemini "wild-view/internal/login_gemini"
 	"wild-view/internal/login_glm"
 	loginlobsterai "wild-view/internal/login_lobsterai"
@@ -144,6 +146,10 @@ type App struct {
 	// 它不轮询 state 文件，而是经 CDP 从浏览器 Cookie 捕获凭据）。
 	muGLMLogin sync.Mutex
 	glmLogin   *loginglm.AutoSession
+
+	// 豆包扫码登录会话（纯 HTTP 申请二维码，手机确认后服务端自己收 Cookie）。
+	muDoubaoLogin sync.Mutex
+	doubaoLogin   *logindoubao.QRSession
 
 	muOALogin sync.Mutex
 	oaLogin   *officeace.LoginSession
@@ -392,6 +398,7 @@ var channelOrder = map[provider.Kind]int{
 	provider.ModelScope:   14,
 	provider.ModelScopeAI: 15,
 	provider.Cline:        16,
+	provider.Doubao:       17,
 }
 
 // feeChannelOrder 「模型列表和费率」面板的渠道分组顺序。
@@ -1703,6 +1710,148 @@ func (a *App) SubmitClineKey(apiKey string) (string, string, error) {
 	return res.UID, warn, nil
 }
 
+// ---------- 豆包：扫码登录 ----------
+
+// StartDoubaoQRLogin 发起豆包扫码登录：服务端向 passport 申请二维码，面板用 <img>
+// 显示，用户用豆包 App 扫码确认后服务端自己收 Cookie 并落盘。
+func (a *App) StartDoubaoQRLogin() error {
+	a.muDoubaoLogin.Lock()
+	defer a.muDoubaoLogin.Unlock()
+	if a.doubaoLogin != nil {
+		switch a.doubaoLogin.State() {
+		case logindoubao.StatePending, logindoubao.StateScanned:
+			return errors.New("已有豆包扫码登录进行中，请在手机上完成确认，或先取消")
+		}
+	}
+	sess, err := logindoubao.Start(func(r logindoubao.Result) error {
+		_, _, werr := a.SubmitDoubaoCookie(r.Cookie)
+		return werr
+	})
+	if err != nil {
+		return err
+	}
+	a.doubaoLogin = sess
+	return nil
+}
+
+// GetDoubaoQRLoginStatus 查询扫码登录状态。
+func (a *App) GetDoubaoQRLoginStatus() map[string]any {
+	a.muDoubaoLogin.Lock()
+	sess := a.doubaoLogin
+	a.muDoubaoLogin.Unlock()
+	if sess == nil {
+		return map[string]any{"state": "idle"}
+	}
+	return sess.Snapshot()
+}
+
+// CancelDoubaoQRLogin 取消扫码登录。
+func (a *App) CancelDoubaoQRLogin() error {
+	a.muDoubaoLogin.Lock()
+	sess := a.doubaoLogin
+	a.muDoubaoLogin.Unlock()
+	if sess == nil {
+		return errors.New("没有进行中的豆包登录")
+	}
+	sess.Cancel()
+	return nil
+}
+
+// SubmitDoubaoCookie 校验并保存一份豆包登录 Cookie（扫码与手工粘贴共用）。
+//
+// 校验判据是额度接口能通（doubao.VerifyCookie），不是「Cookie 里有没有 sessionid」。
+func (a *App) SubmitDoubaoCookie(raw string) (string, string, error) {
+	cookie := doubao.NormalizeCookie(raw)
+	if cookie == "" {
+		return "", "", errors.New("Cookie 不能为空")
+	}
+	if doubao.SessionIDOf(cookie) == "" {
+		return "", "", errors.New("Cookie 里没有 sessionid（请从豆包网页登录态里复制完整 Cookie）")
+	}
+	uid := doubao.UIDOfCookie(cookie)
+
+	warn := ""
+	prevNick := ""
+	if existing, lerr := auth.LoadDoubaoDir(a.cfg.AuthDir); lerr == nil {
+		for _, e := range existing {
+			if e.UID == uid {
+				warn = fmt.Sprintf("这个豆包账号（%s）已经添加过了，本次会用新 Cookie 更新它。", shortUID(uid))
+				prevNick = e.Nickname
+				break
+			}
+		}
+	}
+	nick := prevNick
+	if strings.HasPrefix(nick, doubaoNickPrefix) || nick == "" {
+		nick = doubaoNickname(uid)
+	}
+
+	if verr := doubao.VerifyCookie(cookie); verr != nil {
+		return "", "", fmt.Errorf("豆包登录态校验未通过：%v", verr)
+	}
+
+	_ = os.MkdirAll(a.cfg.AuthDir, 0o755)
+	// 设备指纹：每次登录生成新的一套（不复用旧身份的风控分），并随凭据持久化。
+	devID, webID, fp := doubao.GenerateDeviceParams()
+	da := &auth.Auth{
+		Kind:        "doubao",
+		UID:         uid,
+		Nickname:    nick,
+		AccessToken: cookie,
+		// Cookie 无过期概念：远期值，0 会让 NeedsRefresh 恒真
+		ExpiresAt: doubaoFarFutureExpiry(),
+		FilePath:  filepath.Join(a.cfg.AuthDir, "doubao-"+uid+".json"),
+		Extra: map[string]string{
+			doubao.ExtraCookie:   cookie,
+			doubao.ExtraDeviceID: devID,
+			doubao.ExtraWebID:    webID,
+			doubao.ExtraFP:       fp,
+		},
+	}
+	if err := da.SaveAtomic(); err != nil {
+		return "", "", fmt.Errorf("保存豆包凭据失败：%w", err)
+	}
+	// 日志零 token：只打 uid，绝不打 Cookie
+	log.Printf("doubao 账号已添加（扫码/粘贴）uid=%s", uid)
+	a.reloadAccounts()
+	a.afterAccountAdded(provider.Doubao)
+	a.safeGo(func() { a.firstCheckinDoubao(uid) })
+	return uid, warn, nil
+}
+
+// doubaoFarFutureExpiry 远期过期时间（Cookie 无过期概念；0 会让 NeedsRefresh 恒真）。
+func doubaoFarFutureExpiry() int64 { return time.Now().AddDate(80, 0, 0).Unix() }
+
+const doubaoNickPrefix = "豆包账号"
+
+func doubaoNickname(uid string) string {
+	if len(uid) <= 6 {
+		return doubaoNickPrefix
+	}
+	return doubaoNickPrefix + " " + uid[len(uid)-6:]
+}
+
+// firstCheckinDoubao 登录后补一次签到（异步，失败只记日志不阻塞）。
+func (a *App) firstCheckinDoubao(uid string) {
+	if !a.CheckinEnabled() {
+		return
+	}
+	rt := a.runtime(provider.Doubao)
+	if rt == nil || rt.Pool == nil {
+		return
+	}
+	acct := rt.Pool.AuthByUID(uid)
+	if acct == nil {
+		return
+	}
+	rep, err := rt.Upstream.(provider.CheckinReporter).DailyCheckinReport(acct)
+	if err != nil {
+		log.Printf("doubao 首次签到失败 uid=%s err=%v", uid, err)
+		return
+	}
+	log.Printf("doubao 首次签到完成 uid=%s status=%s msg=%s", uid, rep.Status, rep.Msg)
+}
+
 // StartGLMAutoLogin 发起智谱清言自动登录：拉起独立 profile 的浏览器，
 // 用户在真实浏览器里登录，后台经 CDP 自动捕获 Cookie。
 //
@@ -2077,6 +2226,14 @@ func (a *App) reloadAccounts() {
 		auths, err := auth.LoadClineDir(a.cfg.AuthDir)
 		if err != nil {
 			log.Printf("reload cline accounts: %v", err)
+		} else {
+			rt.Pool.SyncToDir(auths)
+		}
+	}
+	if rt := a.runtime(provider.Doubao); rt != nil && rt.Pool != nil {
+		auths, err := auth.LoadDoubaoDir(a.cfg.AuthDir)
+		if err != nil {
+			log.Printf("reload doubao accounts: %v", err)
 		} else {
 			rt.Pool.SyncToDir(auths)
 		}
@@ -3345,6 +3502,41 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid, "warn": warn})
+	})
+	// 豆包扫码登录（三段式：发起 / 轮询状态 / 取消）。
+	mux.HandleFunc("POST /api/login/doubao_qr", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.StartDoubaoQRLogin(); err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, a.GetDoubaoQRLoginStatus())
+	})
+	mux.HandleFunc("GET /api/login/doubao_qr_status", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, a.GetDoubaoQRLoginStatus())
+	})
+	mux.HandleFunc("POST /api/login/doubao_qr_cancel", func(w http.ResponseWriter, r *http.Request) {
+		if err := a.CancelDoubaoQRLogin(); err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	})
+	// 手工粘贴 Cookie 兜底：扫码不可用时从浏览器 DevTools 复制完整 Cookie。
+	mux.HandleFunc("POST /api/login/doubao_cookie", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Cookie string `json:"cookie"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		uid, warn, err := a.SubmitDoubaoCookie(req.Cookie)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		out := map[string]any{"ok": true, "uid": uid}
+		if warn != "" {
+			out["warning"] = warn
+		}
+		writeJSON(w, http.StatusOK, out)
 	})
 	// 小浣熊新手任务（首次电脑端/手机端登录奖励，各 3000 分）。
 	mux.HandleFunc("GET /api/raccoon/onboarding", func(w http.ResponseWriter, r *http.Request) {

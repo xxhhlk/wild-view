@@ -64,6 +64,9 @@ const (
 	// Cline 免费模型池：凭据是官方 API Key（sk_…），无过期、无签到；
 	// 上游无余额端点，额度面板显示「不适用」。
 	Cline Kind = "cline"
+	// Doubao 豆包（桌面端身份 aid=582478）：凭据是网页登录态 Cookie（无 refresh 端点，
+	// 过期后重新扫码）；额度走 commerce 配额接口，有每日签到（活动额度轨道）。
+	Doubao Kind = "doubao"
 )
 
 func (k Kind) String() string { return string(k) }
@@ -78,7 +81,7 @@ func BuiltinKinds() map[string]bool {
 	m := map[string]bool{}
 	for _, k := range []Kind{WorkBuddy, WorkBuddyAI, TraeWork, Qoder, QoderCN, QoderCOM,
 		QwenWork, MonkeyCode, Raccoon, Loomy, TraeCode, GLM, OfficeAce, Minimax, LobsterAI,
-		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI, Cline} {
+		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI, Cline, Doubao} {
 		m[k.String()] = true
 	}
 	for ns := range ModelNamespaces {
