@@ -1075,6 +1075,11 @@ body {
 .badge.cline { background: #15803d; }
 .fees .ch-header.cline td { color: #15803d; }
 
+/* custom：自定义 OpenAI 兼容渠道（石板灰，与内建配色都不撞） */
+.btn.primary.alt.custom { background: #475569; border-color: #475569; }
+.btn.primary.alt.custom:hover { background: #3b4a5a; }
+.badge.custom { background: #475569; }
+
 /* chatgpt：ChatGPT Web 网页逆向通道（石墨青） */
 .btn.primary.alt.chatgpt { background: #486262; border-color: #486262; }
 .btn.primary.alt.chatgpt:hover { background: #3d5454; }

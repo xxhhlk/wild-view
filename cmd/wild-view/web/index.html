@@ -67,6 +67,7 @@
           <button class="btn primary alt qwenwork" id="btnAddQwen" data-add-ch="qwenwork">＋ 千问办公</button>
           <button class="btn primary alt raccoon" id="btnAddRaccoon" data-add-ch="raccoon">＋ 商汤小浣熊</button>
           <button class="btn primary alt glm" id="btnAddGLM" data-add-ch="glm" title="体验渠道：仅文本对话，不支持工具调用/多模态">＋ 智谱清言</button>
+          <button class="btn primary alt custom" id="btnAddCustom" data-add-ch="custom" title="自定义模型：接入任意 OpenAI 兼容上游（自填地址、Key 与模型列表），查看器只展示模型目录">＋ 自定义模型</button>
           <button class="btn primary alt doubao" id="btnAddDoubao" data-add-ch="doubao" title="豆包（ByteDance Doubao）：扫码登录或粘贴 Cookie，支持多账号；有每日签到">＋ 豆包</button>
         </div>
       </div>
@@ -220,6 +221,52 @@
         <button class="btn small primary" id="btnLoomySubmit">登录</button>
         <button class="btn small danger" id="btnLoomyCancel">取消</button>
       </div>
+    </div>
+  </div>
+</div>
+
+<!-- 自定义模型：接入任意 OpenAI 兼容上游（查看器只展示模型目录与账号卡片） -->
+<div class="overlay hidden" id="customOverlay">
+  <div class="modal modal-wide">
+    <div class="modal-title">自定义模型渠道</div>
+    <div class="modal-body settings-body">
+
+      <div class="cfg-section">
+        <div class="cfg-heading">已有渠道</div>
+        <div id="customList" class="hint">加载中…</div>
+      </div>
+
+      <div class="cfg-section">
+        <div class="cfg-heading" id="customFormTitle">新增渠道</div>
+        <div class="row" style="display:flex;gap:8px;flex-wrap:wrap">
+          <input id="customName" class="input grow" spellcheck="false" autocomplete="off"
+                 placeholder="渠道标识（用于模型前缀，如 stepfun）"
+                 style="flex:1 1 200px;font-family:ui-monospace,monospace">
+          <input id="customBase" class="input grow" spellcheck="false" autocomplete="off"
+                 placeholder="接入点，如 https://api.stepfun.com/v1"
+                 style="flex:2 1 320px;font-family:ui-monospace,monospace">
+        </div>
+        <input id="customKey" class="input grow" spellcheck="false" autocomplete="off"
+               placeholder="API Key（可留空；保存后只回显头尾）"
+               style="width:100%;margin-top:8px;font-family:ui-monospace,monospace">
+        <div class="hint" style="margin-top:8px">
+          模型列表（每行一个，可写 <code>模型ID</code> 或 <code>模型ID,上下文,最大输出</code>，如
+          <code>step-5-preview,1M,64k</code>）
+        </div>
+        <textarea id="customModels" class="input grow" rows="5" spellcheck="false"
+                  placeholder="step-5-preview,1M,64k&#10;step-3.5-flash,256k,32k"
+                  style="width:100%;font-family:ui-monospace,monospace"></textarea>
+        <div class="hint" style="margin-top:8px">
+          <button class="btn small" id="btnCustomProbe">从 /models 导入模型</button>
+          <button class="btn small primary" id="btnCustomSave">保存渠道</button>
+          <button class="btn small" id="btnCustomReset">清空表单</button>
+        </div>
+      </div>
+
+      <div class="hint" id="customErr" style="color:var(--danger)"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="btnCustomClose">关闭</button>
     </div>
   </div>
 </div>

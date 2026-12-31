@@ -441,14 +441,14 @@ function renderTopbar() {
 const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", raccoon: "商汤小浣熊", loomy: "Loomy", monkeycode: "MonkeyCode", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", officeace: "OfficeAce", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", cline: "Cline", comate: "WPS Comate", lingxi: "WPS 灵犀", teleagent: "TeleAgent", deepai: "DeepAI Code", chatgpt: "ChatGPT Web", doubao: "豆包" };
 const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", raccoon: "raccoon", loomy: "loomy", monkeycode: "monkeycode", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", officeace: "officeace", modelscope: "modelscope", modelscopeai: "modelscopeai", cline: "cline", comate: "comate", lingxi: "lingxi", teleagent: "teleagent", deepai: "deepai", chatgpt: "chatgpt", doubao: "doubao" };
 const chLabel = (k) => CH_LABEL[k] || "WorkBuddy";
-const chClass = (k) => CH_CLASS[k] || "wb";
+const chClass = (k) => CH_CLASS[k] || (isCustomGroup(k) ? "custom" : "wb");
 // chNameOf 数据驱动的渠道名（用量面板 / 流水 / 图表）：命中显示名则用显示名，
 // 未收录的渠道**回退原 id** 而不是 chLabel 的 "WorkBuddy" —— 这些位置的值来自
 // 历史流水，可能是新增/已删渠道，显示原 id 才有诊断价值（chLabel 的兜底是给
 // 固定入口用的，那里必须有个能看的名字）。
 const chNameOf = (k) => CH_LABEL[k] || k || "";
 // hasNoCredits 该分组是否无积分概念（与后端 creditsNAKind 同口径）。
-const hasNoCredits = (g) => NO_CREDITS_BUILTIN.has(g);
+const hasNoCredits = (g) => NO_CREDITS_BUILTIN.has(g) || isCustomGroup(g);
 // chPrefix 渠道前缀：客户端模型名必须带的渠道段（provider.Kind 即前缀，
 // 例如小浣熊填 raccoon/<模型名>）。面板多处要展示「客户端该填什么」，
 // 统一由此出口，避免各写一份副本随渠道增加而漂移。
@@ -468,7 +468,7 @@ function chPrefixChip(k) {
 // ZCode / Gemini 无签到活动（ZCode 的领取依赖网页验证码，本工具不实现）；
 // 小浣熊（R65 setting_info 惰性落账）/ Loomy / MonkeyCode 已实现签到，保留手动按钮。
 const NO_EXPLICIT_CHECKIN = new Set(["qoder", "workbuddyai", "glm", "qwenwork", "zcode", "gemini", "comate", "deepai", "chatgpt"]);
-const noExplicitCheckin = (g) => NO_EXPLICIT_CHECKIN.has(g);
+const noExplicitCheckin = (g) => NO_EXPLICIT_CHECKIN.has(g) || isCustomGroup(g);
 // 导入型渠道：凭据由本机已登录的官方客户端提供，没有浏览器登录流程（见 internal/app/import_local.go）。
 const IMPORT_LOCAL_CHANNELS = new Set(["raccoon", "loomy", "monkeycode", "officeace"]);
 const isImportLocal = (ch) => IMPORT_LOCAL_CHANNELS.has(ch);
@@ -483,6 +483,9 @@ const noCheckinText = (g) => NO_CHECKIN_TAG[g] || "无签到";
 // 无积分概念的渠道：积分区域显示「不适用」，并隐藏刷新积分/明细入口。
 // 历史名单（渠道本体已移除，仅为兼容旧 state/旧流水）：kilo / oczen / cline；
 // 与后端 creditsNAKind 同口径。
+// 自定义渠道：渠道名不在内建清单里（由 state.custom_channels 提供）。
+const CUSTOM_CHANNEL_SET = () => new Set(((state && state.custom_channels) || []).map((c) => c.name));
+const isCustomGroup = (g) => CUSTOM_CHANNEL_SET().has(g);
 const NO_CREDITS_BUILTIN = new Set(["kilo", "oczen", "cline", "chatgpt"]);
 
 // creditsText 账号卡片的积分文案。
@@ -1656,6 +1659,145 @@ async function submitComateSID() {
   }
 }
 
+// ---------- 自定义模型渠道 ----------
+
+// 表单里「模型行」的解析：支持 `id` 与 `id,上下文,最大输出`（上下文/输出支持 1M/64k）。
+function parseCustomModelLines(raw) {
+  const out = [];
+  for (const line of String(raw || "").split("\n")) {
+    const parts = line.split(",").map((s) => s.trim());
+    if (!parts[0]) continue;
+    const m = { id: parts[0] };
+    if (parts[1]) m.context_window = parseTokens(parts[1], 0);
+    if (parts[2]) m.max_tokens = parseTokens(parts[2], 0);
+    out.push(m);
+  }
+  return out;
+}
+
+function customModelLines(models) {
+  return (models || []).map((m) => {
+    const parts = [m.id];
+    if (m.context_window) parts.push(String(m.context_window));
+    if (m.max_tokens) parts.push(String(m.max_tokens));
+    return parts.join(",");
+  }).join("\n");
+}
+
+function customChannels() {
+  return ((state && state.custom_channels) || []).slice();
+}
+
+function renderCustomList() {
+  const box = $("customList");
+  const chs = customChannels();
+  if (!chs.length) {
+    box.innerHTML = "还没有自定义渠道。填写下面的表单即可添加。";
+    return;
+  }
+  box.innerHTML = chs.map((c, i) =>
+    `<div class="hint" style="margin-bottom:6px">` +
+    `<b>${esc(c.name)}</b> · ${esc(c.base_url)} · ${(c.models || []).length} 个模型 ` +
+    `<button class="btn small" data-custom-edit="${i}">编辑</button> ` +
+    `<button class="btn small" data-custom-del="${i}">删除</button></div>`
+  ).join("");
+  box.querySelectorAll("[data-custom-edit]").forEach((b) => {
+    b.onclick = () => fillCustomForm(Number(b.dataset.customEdit));
+  });
+  box.querySelectorAll("[data-custom-del]").forEach((b) => {
+    b.onclick = () => deleteCustomChannel(Number(b.dataset.customDel));
+  });
+}
+
+function fillCustomForm(i) {
+  const c = customChannels()[i];
+  if (!c) return;
+  $("customFormTitle").textContent = "编辑渠道：" + c.name;
+  $("customName").value = c.name || "";
+  $("customBase").value = c.base_url || "";
+  $("customKey").value = c.api_key || "";
+  $("customModels").value = customModelLines(c.models);
+  $("customErr").textContent = "";
+}
+
+function resetCustomForm() {
+  $("customFormTitle").textContent = "新增渠道";
+  $("customName").value = "";
+  $("customBase").value = "";
+  $("customKey").value = "";
+  $("customModels").value = "";
+  $("customErr").textContent = "";
+}
+
+async function saveCustomChannel() {
+  const name = ($("customName").value || "").trim().toLowerCase();
+  const base = ($("customBase").value || "").trim();
+  const key = ($("customKey").value || "").trim();
+  const models = parseCustomModelLines($("customModels").value);
+  $("customErr").textContent = "";
+  if (!name) { $("customErr").textContent = "请填写渠道标识"; return; }
+  if (!base) { $("customErr").textContent = "请填写接入点 base_url"; return; }
+  const chs = customChannels();
+  const idx = chs.findIndex((c) => c.name === name);
+  const next = { name, base_url: base, api_key: key, models };
+  if (idx >= 0) chs[idx] = next; else chs.push(next);
+  try {
+    const r = await api("/api/custom_channels", { channels: chs });
+    if (state) state.custom_channels = (r && r.channels) || [];
+    renderCustomList();
+    resetCustomForm();
+    toast("自定义渠道已保存");
+    await loadState();
+    refreshFees();
+  } catch (e) {
+    $("customErr").textContent = e.message || "保存失败";
+  }
+}
+
+async function deleteCustomChannel(i) {
+  const chs = customChannels();
+  const c = chs[i];
+  if (!c) return;
+  if (!confirm("删除自定义渠道 " + c.name + "？其模型与账号卡片会一并移除。")) return;
+  chs.splice(i, 1);
+  try {
+    const r = await api("/api/custom_channels", { channels: chs });
+    if (state) state.custom_channels = (r && r.channels) || [];
+    renderCustomList();
+    toast("已删除 " + c.name);
+    await loadState();
+    refreshFees();
+  } catch (e) {
+    $("customErr").textContent = e.message || "删除失败";
+  }
+}
+
+// probeCustomModels 只探一次上游 /models（用户主动点「导入模型」时）。
+async function probeCustomModels() {
+  const base = ($("customBase").value || "").trim();
+  const name = ($("customName").value || "").trim().toLowerCase();
+  const key = ($("customKey").value || "").trim();
+  $("customErr").textContent = "";
+  if (!base) { $("customErr").textContent = "请先填写接入点 base_url"; return; }
+  const btn = $("btnCustomProbe");
+  btn.disabled = true;
+  $("customErr").textContent = "探测中…";
+  try {
+    const r = await api("/api/custom_models", { base_url: base, api_key: key, name });
+    const ids = (r && r.models) || [];
+    const known = new Set(parseCustomModelLines($("customModels").value).map((m) => m.id));
+    const merged = parseCustomModelLines($("customModels").value);
+    for (const id of ids) if (!known.has(id)) merged.push({ id });
+    $("customModels").value = customModelLines(merged);
+    $("customErr").textContent = "";
+    toast("已导入 " + ids.length + " 个模型");
+  } catch (e) {
+    $("customErr").textContent = e.message || "探测失败";
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ---------- ChatGPT Web：粘贴两段网页凭据 ----------
 
 // submitChatGPTAuth 提交两段凭据：后端先打一次零配额 /backend-api/me 校验，通过才落盘。
@@ -2286,6 +2428,15 @@ function bind() {
   };
   $("btnDeepAIKeySubmit").onclick = submitDeepAIKey;
   $("btnDeepAICancel").onclick = () => $("deepaiOverlay").classList.add("hidden");
+  $("btnAddCustom").onclick = () => {
+    resetCustomForm();
+    renderCustomList();
+    $("customOverlay").classList.remove("hidden");
+  };
+  $("btnCustomSave").onclick = saveCustomChannel;
+  $("btnCustomProbe").onclick = probeCustomModels;
+  $("btnCustomReset").onclick = resetCustomForm;
+  $("btnCustomClose").onclick = () => $("customOverlay").classList.add("hidden");
   $("btnAddChatGPT").onclick = () => {
     $("cgptErr").textContent = "";
     $("cgptCookieInput").value = "";

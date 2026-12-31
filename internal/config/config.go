@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"wild-view/internal/custom"
 )
 
 // Listen 监听地址：Host 为空表示全部接口。
@@ -163,6 +164,9 @@ type Config struct {
 		// 执行不依赖对话的签到，任何聊天保活都不会运行。
 		CheckinEnabled bool `json:"checkin_enabled"`
 	} `json:"features"`
+
+	// CustomChannels 自定义 OpenAI 兼容渠道（查看器只展示模型目录与账号卡片）。
+	CustomChannels []custom.ChannelConfig `json:"custom_channels,omitempty"`
 
 	// 解析后
 	// ExpiringThresholdDur 临期阈值（时长形态，保留供既有调用方使用）。
@@ -361,6 +365,11 @@ func (c *Config) normalize() error {
 				return fmt.Errorf("schedule.checkin_hours: hour out of range: %d", h)
 			}
 			c.Schedule.CheckinTimes = append(c.Schedule.CheckinTimes, fmt.Sprintf("%02d:00", h))
+		}
+	}
+	for i := range c.CustomChannels {
+		if err := c.CustomChannels[i].Validate(); err != nil {
+			return fmt.Errorf("custom_channels: %w", err)
 		}
 	}
 	mins, err := ParseClockTimes(c.Schedule.CheckinTimes)

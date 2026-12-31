@@ -36,6 +36,7 @@ import (
 	"wild-view/internal/codearts"
 	"wild-view/internal/comate"
 	"wild-view/internal/config"
+	"wild-view/internal/custom"
 	"wild-view/internal/deepai"
 	"wild-view/internal/doubao"
 	"wild-view/internal/gemini"
@@ -651,6 +652,12 @@ func main() {
 	}
 	defer appInst.Close()
 
+	// 自定义渠道：启动时按配置建运行时，保存配置后整体重建（内建渠道不受影响）。
+	appInst.SetCustomChannelsSyncer(func(chs []custom.ChannelConfig) {
+		appInst.UpdateCustomRuntimes(buildCustomRuntimes(chs, stateDir, time.Duration(cfg.Upstream.TimeoutSeconds)*time.Second))
+	})
+	appInst.UpdateCustomRuntimes(buildCustomRuntimes(cfg.CustomChannels, stateDir, time.Duration(cfg.Upstream.TimeoutSeconds)*time.Second))
+
 	// 调度器结果写日志（无 GUI 推送，日志即面板数据源）
 	wbSch.SetCheckinObserver(func(r scheduler.CheckinResult) { appInst.NotifyCheckin("workbuddy", r) })
 	trSch.SetCheckinObserver(func(r scheduler.CheckinResult) { appInst.NotifyCheckin("traework", r) })
@@ -987,3 +994,19 @@ func fatal(format string, args ...any) {
 // migrateStateFiles 旧版 state.json 兼容：旧版 WorkBuddy 状态文件名为 state.json，
 // 新版改为 state-workbuddy.json。若旧文件存在且新文件不存在，则重命名。
 // TraeWork 状态文件始终是 state-traework.json，无需迁移。
+
+// buildCustomRuntimes 为每个自定义渠道建运行时：合成账号 + 查询客户端（无签到/无保活）。
+func buildCustomRuntimes(channels []custom.ChannelConfig, stateDir string, upstreamTimeout time.Duration) map[provider.Kind]*app.Runtime {
+	out := map[provider.Kind]*app.Runtime{}
+	for _, cc := range channels {
+		k := provider.Kind(cc.Name)
+		client := custom.NewWithTimeout(cc, upstreamTimeout)
+		p := pool.New(filepath.Join(stateDir, "state-custom-"+cc.Name+".json"))
+		au := &auth.Auth{Kind: cc.Name, UID: "custom-" + cc.Name, Nickname: cc.Name + " (自定义)", ExpiresAt: 4102444800}
+		p.Add(au)
+		p.SetDisabled(au.UID, false)
+		p.ClearPenalty(au.UID)
+		out[k] = &app.Runtime{Kind: k, Pool: p, Upstream: client, StaticModels: client.StaticModels(), Custom: true}
+	}
+	return out
+}

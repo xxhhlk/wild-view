@@ -25,6 +25,7 @@ import (
 	"wild-view/internal/cline"
 	"wild-view/internal/comate"
 	"wild-view/internal/config"
+	"wild-view/internal/custom"
 	"wild-view/internal/deepai"
 	"wild-view/internal/doubao"
 	"wild-view/internal/ledger"
@@ -84,6 +85,9 @@ type Runtime struct {
 
 	// StaticModels 渠道静态模型兜底（上游目录不可用时仍可展示已知模型）。
 	StaticModels []provider.ModelInfo
+
+	// Custom 标记该运行时来自「面板自定义渠道」配置（保存时整体重建，见 UpdateCustomRuntimes）。
+	Custom bool
 
 	// Alias 标记该渠道与另一渠道共用同一账号池（如 TraeCode 复用 TraeWork 的 trPool）。
 	// 有别于上游/路由独立性，账号聚合类操作（状态列表、账号计数、批量签到/刷新、
@@ -151,6 +155,9 @@ type App struct {
 	// 它不轮询 state 文件，而是经 CDP 从浏览器 Cookie 捕获凭据）。
 	muGLMLogin sync.Mutex
 	glmLogin   *loginglm.AutoSession
+
+	// customSyncer 自定义渠道配置保存后的热更新回调（由 main 注入：重建运行时）。
+	customSyncer func([]custom.ChannelConfig)
 
 	// 豆包扫码登录会话（纯 HTTP 申请二维码，手机确认后服务端自己收 Cookie）。
 	muDoubaoLogin sync.Mutex
@@ -454,6 +461,9 @@ func sortChannelsByOrder[T any](items []T, kindOf func(T) provider.Kind) {
 // 注意：**ZCode 不走这里**（尽管它的额度也不是积分）——它有真实的 token 桶要展示，
 // 走 creditsUnit="token" 的「Token 计数」面板，而不是「不适用」（见 creditsUnit）。
 func (a *App) creditsNAKind(group string) bool {
+	if a.isCustomChannel(group) {
+		return true // 自定义渠道没有余额接口
+	}
 	return group == "kilo" || group == "oczen" || group == "cline" || group == "chatgpt" // 已移除渠道 / 上游确无余额端点
 }
 
@@ -483,7 +493,7 @@ func noExplicitCheckin(k provider.Kind) bool {
 }
 
 func (a *App) noExplicitCheckinKind(k provider.Kind) bool {
-	return noExplicitCheckin(k)
+	return noExplicitCheckin(k) || a.isCustomChannel(k.String())
 }
 
 func (a *App) findRuntimeAuth(uid string) (*Runtime, *auth.Auth) {
@@ -2232,6 +2242,134 @@ func (a *App) chatgptPrevNickname(uid string) chatgptPrev {
 	return chatgptPrev{}
 }
 
+// ---------- 自定义模型渠道 ----------
+
+// isCustomChannel 判定该分组是否自定义渠道（运行时标记或配置里存在同名渠道）。
+func (a *App) isCustomChannel(group string) bool {
+	a.runtimesMu.RLock()
+	rt := a.runtimes[provider.Kind(group)]
+	a.runtimesMu.RUnlock()
+	if rt != nil && rt.Custom {
+		return true
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, cc := range a.cfg.CustomChannels {
+		if strings.EqualFold(cc.Name, group) {
+			return true
+		}
+	}
+	return false
+}
+
+// UpdateCustomRuntimes 以新表替换全部自定义运行时（内建渠道不受影响）。
+func (a *App) UpdateCustomRuntimes(customRts map[provider.Kind]*Runtime) {
+	a.runtimesMu.Lock()
+	defer a.runtimesMu.Unlock()
+	for k, rt := range a.runtimes {
+		if rt != nil && rt.Custom {
+			delete(a.runtimes, k)
+		}
+	}
+	for k, rt := range customRts {
+		rt.Custom = true
+		a.runtimes[k] = rt
+	}
+}
+
+// SetCustomChannelsSyncer 注入自定义渠道热更新回调（保存配置后重建运行时）。
+func (a *App) SetCustomChannelsSyncer(fn func([]custom.ChannelConfig)) {
+	a.mu.Lock()
+	a.customSyncer = fn
+	a.mu.Unlock()
+}
+
+// ListCustomChannels 返回脱敏后的自定义渠道配置（密钥只留头尾，供面板回显）。
+func (a *App) ListCustomChannels() []custom.ChannelConfig {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := make([]custom.ChannelConfig, len(a.cfg.CustomChannels))
+	copy(out, a.cfg.CustomChannels)
+	for i := range out {
+		out[i].APIKey = maskCustomKey(out[i].APIKey)
+	}
+	return out
+}
+
+// SetCustomChannels 保存自定义渠道配置：校验 -> 找回脱敏密钥 -> 落盘 -> 热更新运行时。
+//
+// 脱敏形态（含 …/••）视为「未改动」，按渠道名找回原密钥 —— 否则面板一保存就把真 Key 覆盖成掩码。
+func (a *App) SetCustomChannels(in []custom.ChannelConfig) error {
+	seen := map[string]bool{}
+	for i := range in {
+		if isMaskedCustomKey(in[i].APIKey) {
+			in[i].APIKey = ""
+		}
+		if err := in[i].Validate(); err != nil {
+			return err
+		}
+		if seen[in[i].Name] {
+			return fmt.Errorf("重复的渠道标识 %q", in[i].Name)
+		}
+		seen[in[i].Name] = true
+	}
+
+	a.mu.Lock()
+	prev := map[string]string{}
+	for _, cc := range a.cfg.CustomChannels {
+		prev[strings.ToLower(cc.Name)] = cc.APIKey
+	}
+	for i := range in {
+		if in[i].APIKey != "" {
+			continue
+		}
+		if k := prev[strings.ToLower(in[i].Name)]; k != "" {
+			in[i].APIKey = k
+		}
+	}
+	a.cfg.CustomChannels = in
+	syncer := a.customSyncer
+	cfg := a.cfg
+	a.mu.Unlock()
+
+	if err := config.Save(cfg, a.cfgPath); err != nil {
+		return fmt.Errorf("保存配置失败：%w", err)
+	}
+	if syncer != nil {
+		syncer(in)
+	}
+	log.Printf("自定义渠道配置已更新：共 %d 个渠道", len(in))
+	return nil
+}
+
+// ProbeCustomModels 向自定义渠道的 /models 探一次（用户主动点「导入模型」时才调）。
+func (a *App) ProbeCustomModels(base, apiKey string) ([]string, error) {
+	apiKey = strings.TrimSpace(apiKey)
+	if isMaskedCustomKey(apiKey) {
+		apiKey = "" // 脱敏值不能拿去请求：交给调用方按名字找回真 Key
+	}
+	return custom.ProbeModels(context.Background(), base, apiKey, 30*time.Second)
+}
+
+const maskedCustomMark = "…"
+
+// maskCustomKey 密钥脱敏：短 Key 全遮，长 Key 只露头 8 尾 4。
+func maskCustomKey(key string) string {
+	r := []rune(strings.TrimSpace(key))
+	if len(r) == 0 {
+		return ""
+	}
+	if len(r) <= 12 {
+		return maskedCustomMark
+	}
+	return string(r[:8]) + maskedCustomMark + string(r[len(r)-4:])
+}
+
+// isMaskedCustomKey 判定一个值是脱敏形态（保存时视为「未改动」）。
+func isMaskedCustomKey(s string) bool {
+	return strings.Contains(s, maskedCustomMark) || strings.Contains(s, "••")
+}
+
 // ---------- 豆包：扫码登录 ----------
 
 // StartDoubaoQRLogin 发起豆包扫码登录：服务端向 passport 申请二维码，面板用 <img>
@@ -3591,6 +3729,9 @@ type State struct {
 	// CheckinEnabled 纯签到总开关（只读，保存走 POST /api/config/checkin_enabled）。
 	// 关闭时手动签到与定时签到一律不执行。
 	CheckinEnabled bool `json:"checkin_enabled"`
+
+	// CustomChannels 自定义渠道配置（密钥脱敏，保存时按名找回原值）。
+	CustomChannels []custom.ChannelConfig `json:"custom_channels,omitempty"`
 }
 
 // GetState 返回面板初始数据。
@@ -3615,6 +3756,7 @@ func (a *App) GetState() State {
 		AuthRequired:   requireRemoteAuth(listen),
 		LoginBusy:      a.LoginBusy(),
 		NextCheckin:    fmtTime(a.nextFire()),
+		CustomChannels: a.ListCustomChannels(),
 		Version:        Version,
 		Autostart:      a.AutostartEnabled(),
 		Running:        a.ServerRunning(),
@@ -4129,6 +4271,53 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid, "warn": warn})
+	})
+	// 自定义模型渠道：读取（脱敏）/ 保存（整体覆盖）/ 探测模型目录。
+	mux.HandleFunc("GET /api/custom_channels", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"channels": a.ListCustomChannels()})
+	})
+	mux.HandleFunc("POST /api/custom_channels", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Channels []custom.ChannelConfig `json:"channels"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			apiError(w, http.StatusBadRequest, "请求体解析失败")
+			return
+		}
+		if err := a.SetCustomChannels(req.Channels); err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "channels": a.ListCustomChannels()})
+	})
+	mux.HandleFunc("POST /api/custom_models", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			BaseURL string `json:"base_url"`
+			APIKey  string `json:"api_key"`
+			Name    string `json:"name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			apiError(w, http.StatusBadRequest, "请求体解析失败")
+			return
+		}
+		key := req.APIKey
+		if isMaskedCustomKey(key) || strings.TrimSpace(key) == "" {
+			// 脱敏值不能拿去请求：按渠道名找回真 Key（面板回显的就是掩码）。
+			a.mu.Lock()
+			for _, cc := range a.cfg.CustomChannels {
+				if strings.EqualFold(cc.Name, req.Name) {
+					key = cc.APIKey
+					break
+				}
+			}
+			a.mu.Unlock()
+		}
+		ids, err := a.ProbeCustomModels(req.BaseURL, key)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "models": ids})
 	})
 	// TeleAgent：粘贴官方桌面端的 X-Token。
 	mux.HandleFunc("POST /api/login/teleagent_token", func(w http.ResponseWriter, r *http.Request) {
