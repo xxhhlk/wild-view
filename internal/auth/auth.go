@@ -506,6 +506,11 @@ func LoadClineDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "cline
 // LoadDoubaoDir 扫描豆包凭据（doubao-*.json）。Cookie 形态，无 refresh 端点。
 func LoadDoubaoDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "doubao") }
 
+// LoadComateDir 扫描 WPS Comate 渠道凭证（comate-*.json）。
+// 与 cline 同为「粘贴型」渠道：凭据是 wps_sid Cookie（面板粘贴，见 app.SubmitComateSID），
+// 存于 AccessToken；Cookie 不轮换 ⇒ 无 refresh/保活/签到，ExpiresAt 恒远期。
+func LoadComateDir(dir string) ([]*Auth, error) { return loadPrefixed(dir, "comate") }
+
 func loadPrefixed(dir, prefix string) ([]*Auth, error) {
 	files, err := filepath.Glob(filepath.Join(dir, prefix+"-*.json"))
 	if err != nil {

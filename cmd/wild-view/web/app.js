@@ -438,8 +438,8 @@ function renderTopbar() {
 }
 
 // 渠道显示名与 CSS 短类名（后端 group / 费率 channel 均为 provider.Kind）。
-const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", raccoon: "商汤小浣熊", loomy: "Loomy", monkeycode: "MonkeyCode", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", officeace: "OfficeAce", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", cline: "Cline", doubao: "豆包" };
-const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", raccoon: "raccoon", loomy: "loomy", monkeycode: "monkeycode", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", officeace: "officeace", modelscope: "modelscope", modelscopeai: "modelscopeai", cline: "cline", doubao: "doubao" };
+const CH_LABEL = { workbuddy: "WorkBuddyCN", workbuddyai: "WorkBuddyAI", traework: "TraeWork", traecode: "TraeCode", qoder: "Qoder", qodercn: "QoderCN", qodercom: "QoderCOM", qwenwork: "千问办公", glm: "智谱清言", raccoon: "商汤小浣熊", loomy: "Loomy", monkeycode: "MonkeyCode", minimax: "MiniMax", lobsterai: "LobsterAI", zcode: "ZCode", gemini: "Gemini", codearts: "CodeArts", officeace: "OfficeAce", modelscope: "ModelScope", modelscopeai: "ModelScopeAI", cline: "Cline", comate: "WPS Comate", doubao: "豆包" };
+const CH_CLASS = { workbuddy: "wb", workbuddyai: "wbai", traework: "trae", traecode: "traecode", qoder: "qoder", qodercn: "qodercn", qodercom: "qodercom", qwenwork: "qwenwork", glm: "glm", raccoon: "raccoon", loomy: "loomy", monkeycode: "monkeycode", minimax: "minimax", lobsterai: "lobsterai", zcode: "zcode", gemini: "gemini", codearts: "codearts", officeace: "officeace", modelscope: "modelscope", modelscopeai: "modelscopeai", cline: "cline", comate: "comate", doubao: "doubao" };
 const chLabel = (k) => CH_LABEL[k] || "WorkBuddy";
 const chClass = (k) => CH_CLASS[k] || "wb";
 // chNameOf 数据驱动的渠道名（用量面板 / 流水 / 图表）：命中显示名则用显示名，
@@ -467,7 +467,7 @@ function chPrefixChip(k) {
 // WorkBuddy 国际版不提供手动签到，而是自动对话保活领日活奖励；千问办公无签到活动；
 // ZCode / Gemini 无签到活动（ZCode 的领取依赖网页验证码，本工具不实现）；
 // 小浣熊（R65 setting_info 惰性落账）/ Loomy / MonkeyCode 已实现签到，保留手动按钮。
-const NO_EXPLICIT_CHECKIN = new Set(["qoder", "workbuddyai", "glm", "qwenwork", "zcode", "gemini"]);
+const NO_EXPLICIT_CHECKIN = new Set(["qoder", "workbuddyai", "glm", "qwenwork", "zcode", "gemini", "comate"]);
 const noExplicitCheckin = (g) => NO_EXPLICIT_CHECKIN.has(g);
 // 导入型渠道：凭据由本机已登录的官方客户端提供，没有浏览器登录流程（见 internal/app/import_local.go）。
 const IMPORT_LOCAL_CHANNELS = new Set(["raccoon", "loomy", "monkeycode", "officeace"]);
@@ -1629,6 +1629,33 @@ async function submitClineKey() {
   }
 }
 
+// ---------- WPS Comate：粘贴 wps_sid ----------
+
+function openComateDialog() {
+  $("comateErr").textContent = "";
+  $("comateSidInput").value = "";
+  $("comateOverlay").classList.remove("hidden");
+  setTimeout(() => $("comateSidInput").focus(), 30);
+}
+
+async function submitComateSID() {
+  const sid = ($("comateSidInput").value || "").trim();
+  if (!sid) {
+    $("comateErr").textContent = "请先粘贴 wps_sid";
+    return;
+  }
+  $("comateErr").textContent = "";
+  try {
+    const r = await api("/api/login/comate_sid", { sid });
+    $("comateOverlay").classList.add("hidden");
+    $("comateSidInput").value = "";
+    if (r && r.warn) alert(r.warn);
+    await refreshAll();
+  } catch (e) {
+    $("comateErr").textContent = String(e && e.message ? e.message : e);
+  }
+}
+
 // ---------- 豆包：扫码登录 ----------
 
 function openDoubaoDialog() {
@@ -2124,6 +2151,9 @@ function bind() {
   };
   $("btnClineCancel").onclick = () => $("clineOverlay").classList.add("hidden");
   $("btnClineSubmit").onclick = submitClineKey;
+  $("btnAddComate").onclick = () => openComateDialog();
+  $("btnComateSubmit").onclick = submitComateSID;
+  $("btnComateCancel").onclick = () => $("comateOverlay").classList.add("hidden");
   $("btnAddDoubao").onclick = () => openDoubaoDialog();
   $("btnDoubaoQrStart").onclick = () => startDoubaoQr();
   $("btnDoubaoCancel").onclick = () => closeDoubaoDialog();

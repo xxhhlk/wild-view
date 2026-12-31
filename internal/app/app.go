@@ -22,6 +22,7 @@ import (
 
 	"wild-view/internal/auth"
 	"wild-view/internal/cline"
+	"wild-view/internal/comate"
 	"wild-view/internal/config"
 	"wild-view/internal/doubao"
 	"wild-view/internal/ledger"
@@ -399,6 +400,7 @@ var channelOrder = map[provider.Kind]int{
 	provider.ModelScopeAI: 15,
 	provider.Cline:        16,
 	provider.Doubao:       17,
+	provider.Comate:       18,
 }
 
 // feeChannelOrder 「模型列表和费率」面板的渠道分组顺序。
@@ -468,7 +470,7 @@ func noExplicitCheckin(k provider.Kind) bool {
 	// Qoder 的 DailyCheckin 直接返回「暂无签到活动」（internal/qoder/client.go），
 	// 与面板 NO_EXPLICIT_CHECKIN 必须同口径 —— 否则按钮亮着但点了必失败。
 	return k == provider.WorkBuddyAI || k == provider.GLM || k == provider.QwenWork ||
-		k == provider.ZCode || k == provider.Gemini || k == provider.Qoder
+		k == provider.ZCode || k == provider.Gemini || k == provider.Qoder || k == provider.Comate
 }
 
 func (a *App) noExplicitCheckinKind(k provider.Kind) bool {
@@ -1710,6 +1712,110 @@ func (a *App) SubmitClineKey(apiKey string) (string, string, error) {
 	return res.UID, warn, nil
 }
 
+// ---------- WPS Comate：粘贴 wps_sid ----------
+
+// SubmitComateSID 提交用户粘贴的 wps_sid Cookie：验证 → 落盘 → 重载账号池。
+//
+// 校验只调 GET /models（零 token 消耗、零副作用）。uid 由 sid 的 sha256 派生。
+func (a *App) SubmitComateSID(sid string) (string, string, error) {
+	s := comate.NormalizeSID(sid)
+	if s == "" {
+		return "", "", errors.New("wps_sid 不能为空")
+	}
+	uid, models, err := comate.ValidateSIDWithModels(s)
+	if err != nil {
+		return "", "", err
+	}
+
+	warn := ""
+	prevNick := ""
+	if existing, lerr := auth.LoadComateDir(a.cfg.AuthDir); lerr == nil {
+		for _, e := range existing {
+			if e.AccessTokenValue() == s {
+				warn = fmt.Sprintf("这个 wps_sid 与已添加的账号 %s 相同（积分按 WPS 账号计），"+
+					"重复添加不会增加可用积分。请换一个 WPS 账号的 wps_sid。", e.UID)
+				break
+			}
+		}
+		for _, e := range existing {
+			if e.UID == uid {
+				prevNick = e.Nickname
+				break
+			}
+		}
+	}
+
+	_ = os.MkdirAll(a.cfg.AuthDir, 0o755)
+	// 昵称优先用上游真实身份（昵称（企业名）），取不到回退 uid 尾号。
+	nick := comateNicknameFor(uid, prevNick, func() (string, error) {
+		nickName, company, perr := comate.FetchProfile(s)
+		if perr != nil {
+			return "", perr
+		}
+		return comate.DisplayName(nickName, company), nil
+	})
+	ca := &auth.Auth{
+		Kind:        "comate",
+		UID:         uid,
+		Nickname:    nick,
+		AccessToken: s,
+		// Cookie 无过期概念：ExpiresAt 必须远期，0 会让 NeedsRefresh 恒真
+		ExpiresAt: comate.FarFutureExpiry(),
+		FilePath:  filepath.Join(a.cfg.AuthDir, "comate-"+uid+".json"),
+	}
+	if err := ca.SaveAtomic(); err != nil {
+		return "", "", fmt.Errorf("保存 Comate 凭据失败：%w", err)
+	}
+	// 日志零 token：只打 uid，绝不打完整 sid
+	log.Printf("comate 账号已添加（粘贴 wps_sid）uid=%s 模型数=%d 同账号告警=%v", uid, models, warn != "")
+	a.reloadAccounts()
+	a.afterAccountAdded(provider.Comate)
+	if models == 0 {
+		// 目录为空 = 这个 WPS 账号在 Comate 侧一个模型都没开通（个人号常见）。
+		// 查看器不路由对话，但空目录账号留着同样误导用户，故自动停用并说明原因。
+		if rt, _ := a.findRuntimeAuth(uid); rt != nil && rt.Pool != nil {
+			rt.Pool.Disable(uid, "该账号没有可用模型（未开通 Comate），已自动停用")
+			log.Printf("comate 账号暂无可用模型，已自动停用 uid=%s", uid)
+		}
+		noModels := "该账号在 Comate 侧没有任何可用模型（多半还没开通 Comate，个人号常见），" +
+			"已自动停用；开通后在这个账号上点『启用』即可。"
+		if warn == "" {
+			warn = noModels
+		} else {
+			warn += " " + noModels
+		}
+	}
+	return uid, warn, nil
+}
+
+// comateNicknamePrefix 占位昵称前缀（旧账号昵称只有这个 + uid 尾号）。
+const comateNicknamePrefix = "WPS 账号"
+
+func comateNickname(uid string) string {
+	if len(uid) <= 6 {
+		return comateNicknamePrefix
+	}
+	return comateNicknamePrefix + " " + uid[len(uid)-6:]
+}
+
+// comateNicknameFor 决定保存凭据时写的昵称：
+//  1. 已存在且不是占位昵称的名字优先（用户可能在面板上改过名）；
+//  2. 否则取上游真实身份；
+//  3. 再不行回退 uid 尾号，绝不让装饰性请求挡住保存凭据。
+func comateNicknameFor(uid, prev string, fetch func() (string, error)) string {
+	if p := strings.TrimSpace(prev); p != "" && !strings.HasPrefix(p, comateNicknamePrefix) {
+		return p
+	}
+	if fetch != nil {
+		if disp, err := fetch(); err == nil {
+			if d := strings.TrimSpace(disp); d != "" {
+				return d
+			}
+		}
+	}
+	return comateNickname(uid)
+}
+
 // ---------- 豆包：扫码登录 ----------
 
 // StartDoubaoQRLogin 发起豆包扫码登录：服务端向 passport 申请二维码，面板用 <img>
@@ -2234,6 +2340,14 @@ func (a *App) reloadAccounts() {
 		auths, err := auth.LoadDoubaoDir(a.cfg.AuthDir)
 		if err != nil {
 			log.Printf("reload doubao accounts: %v", err)
+		} else {
+			rt.Pool.SyncToDir(auths)
+		}
+	}
+	if rt := a.runtime(provider.Comate); rt != nil && rt.Pool != nil {
+		auths, err := auth.LoadComateDir(a.cfg.AuthDir)
+		if err != nil {
+			log.Printf("reload comate accounts: %v", err)
 		} else {
 			rt.Pool.SyncToDir(auths)
 		}
@@ -3497,6 +3611,22 @@ func (a *App) HandleAPI(mux *http.ServeMux) {
 			return
 		}
 		uid, warn, err := a.SubmitClineKey(req.Key)
+		if err != nil {
+			apiError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "uid": uid, "warn": warn})
+	})
+	// WPS Comate：粘贴 wps_sid（查看器不承载浏览器/二维码登录编排）。
+	mux.HandleFunc("POST /api/login/comate_sid", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			SID string `json:"sid"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			apiError(w, http.StatusBadRequest, "请求体解析失败")
+			return
+		}
+		uid, warn, err := a.SubmitComateSID(req.SID)
 		if err != nil {
 			apiError(w, http.StatusBadRequest, err.Error())
 			return

@@ -67,6 +67,9 @@ const (
 	// Doubao 豆包（桌面端身份 aid=582478）：凭据是网页登录态 Cookie（无 refresh 端点，
 	// 过期后重新扫码）；额度走 commerce 配额接口，有每日签到（活动额度轨道）。
 	Doubao Kind = "doubao"
+	// Comate WPS Comate：凭据是 wps_sid Cookie（粘贴型，不轮换）；模型面原样透传
+	// 上游 /models，无签到、无余额端点。
+	Comate Kind = "comate"
 )
 
 func (k Kind) String() string { return string(k) }
@@ -81,7 +84,7 @@ func BuiltinKinds() map[string]bool {
 	m := map[string]bool{}
 	for _, k := range []Kind{WorkBuddy, WorkBuddyAI, TraeWork, Qoder, QoderCN, QoderCOM,
 		QwenWork, MonkeyCode, Raccoon, Loomy, TraeCode, GLM, OfficeAce, Minimax, LobsterAI,
-		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI, Cline, Doubao} {
+		Gemini, CodeArts, ZCode, ModelScope, ModelScopeAI, Cline, Doubao, Comate} {
 		m[k.String()] = true
 	}
 	for ns := range ModelNamespaces {

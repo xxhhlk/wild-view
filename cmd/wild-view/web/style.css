@@ -1075,8 +1075,13 @@ body {
 .badge.cline { background: #15803d; }
 .fees .ch-header.cline td { color: #15803d; }
 
-/* doubao：豆包扫码渠道（酒红/勃艮第，避开既有暖橙与紫系） */
-.btn.primary.alt.doubao { background: #7c2742; border-color: #7c2742; }
+/* comate：WPS Comate 渠道（琥珀橙，WPS 品牌色系） */
+.btn.primary.alt.comate { background: #d97706; border-color: #d97706; }
+.btn.primary.alt.comate:hover { background: #b45309; }
+.badge.comate { background: #d97706; }
+.fees .ch-header.comate td { color: #b45309; }
+
+/* doubao：豆包扫码渠道（酒红/勃艮第，避开既有暖橙与紫系） */.btn.primary.alt.doubao { background: #7c2742; border-color: #7c2742; }
 .btn.primary.alt.doubao:hover { background: #6a2038; }
 .badge.doubao { background: #7c2742; }
 .fees .ch-header.doubao td { color: #7c2742; }

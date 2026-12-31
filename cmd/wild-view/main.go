@@ -32,6 +32,7 @@ import (
 	"wild-view/internal/app"
 	"wild-view/internal/auth"
 	"wild-view/internal/cline"
+	"wild-view/internal/comate"
 	"wild-view/internal/codearts"
 	"wild-view/internal/config"
 	"wild-view/internal/doubao"
@@ -237,6 +238,11 @@ func main() {
 	if err != nil {
 		fatal("读取豆包账号目录失败：%v", err)
 	}
+	// WPS Comate：粘贴型渠道，凭据是 wps_sid Cookie（auths/comate-*.json）。
+	cmAuths, err := auth.LoadComateDir(cfg.AuthDir)
+	if err != nil {
+		fatal("读取 Comate 账号目录失败：%v", err)
+	}
 	// Gemini（Google Code Assist）：正常多账号渠道，凭据由 loopback OAuth 登录写入 auths/gemini-*.json。
 	gemAuths, err := auth.LoadGeminiDir(cfg.AuthDir)
 	if err != nil {
@@ -335,6 +341,11 @@ func main() {
 	for _, a := range dbAuths {
 		dbPool.Add(a)
 	}
+	// WPS Comate：多账号 sid 池（一个 WPS 账号一份 wps_sid）。
+	cmPool := pool.New(filepath.Join(stateDir, "state-comate.json"))
+	for _, a := range cmAuths {
+		cmPool.Add(a)
+	}
 	// ZCode：真多账号池（每个智谱账号一份凭据 + device_mid），不置 SingleAccount。
 	zcdPool := pool.New(filepath.Join(stateDir, "state-zcode.json"))
 	for _, a := range zcdAuths {
@@ -395,6 +406,8 @@ func main() {
 	clUp.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
 	dbUp := doubao.New()
 	dbUp.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
+	cmUp := comate.New()
+	cmUp.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
 	glmUp := glm.New()
 	glmUp.HTTP.Timeout = time.Duration(cfg.Upstream.TimeoutSeconds) * time.Second
 
@@ -514,6 +527,9 @@ func main() {
 	// 豆包：签到走工作模式活动接口，时刻跟随全局；上游无 refresh 端点 ⇒ 保活显式空切片。
 	dbSch := scheduler.New(scheduler.Config{Pool: dbPool, Upstream: dbUp, Name: "doubao",
 		CheckinMinutes: checkinMinutes, FollowGlobalCheckin: true, KeepaliveHours: []int{}, Ledger: lg})
+	// WPS Comate：无签到活动、Cookie 不轮换 ⇒ 定时任务全关（与 cline 同口径）。
+	cmSch := scheduler.New(scheduler.Config{Pool: cmPool, Upstream: cmUp, Name: "comate",
+		CheckinMinutes: []int{}, KeepaliveHours: []int{}})
 	// 纯签到总开关 + 临期展示窗口：把运行态下发给每个调度器，而不是只写配置文件。
 	// 关闭 → 清空签到时刻（保留各自快照）；重新打开 → 恢复该渠道自己的时刻。
 	// 临期窗口必须一起下发：签到路径会用同一个窗口重写 pool 里的 expiring，
@@ -521,7 +537,7 @@ func main() {
 	expDays := cfg.ExpiringThresholdDays()
 	for _, s := range []*scheduler.Scheduler{
 		wbSch, trSch, qdSch, wbaSch, qwSch, qcnSch, qcmSch, mcSch,
-		rcSch, lmSch, oaSch, mimSch, lobSch, zcdSch, gemSch, caSch, glmSch, clSch, dbSch,
+		rcSch, lmSch, oaSch, mimSch, lobSch, zcdSch, gemSch, caSch, glmSch, clSch, dbSch, cmSch,
 	} {
 		s.SetCheckinEnabled(cfg.Features.CheckinEnabled)
 		s.SetExpiringDays(expDays)
@@ -554,6 +570,7 @@ func main() {
 			StaticModels: modelscope.StaticModels()},
 		provider.Cline: {Kind: provider.Cline, Pool: clPool, Upstream: clUp, Scheduler: clSch, StaticModels: cline.StaticModels()},
 		provider.Doubao: {Kind: provider.Doubao, Pool: dbPool, Upstream: dbUp, Scheduler: dbSch, StaticModels: doubao.StaticModels()},
+		provider.Comate: {Kind: provider.Comate, Pool: cmPool, Upstream: cmUp, Scheduler: cmSch, StaticModels: comate.StaticModels()},
 	}
 
 	appInst, err := app.New(app.Options{
@@ -648,6 +665,7 @@ func main() {
 	go clSch.Run(sctx)
 	// 豆包的 Run 不可漏（R34）：本渠道有每日签到任务。
 	go dbSch.Run(sctx)
+	go cmSch.Run(sctx)
 
 	// 积分自动刷新覆盖全部渠道：
 	// - workbuddyai / qoder 无签到活动，不自动刷就会一直显示旧值或 0；
